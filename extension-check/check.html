@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>ChromeProTab 검사</title>
+  <style>
+    :root { color-scheme: light dark; --ok: #1a7f37; --fail: #cf222e; --info: #6e7781; --line: #d0d7de; }
+    @media (prefers-color-scheme: dark) { :root { --ok: #3fb950; --fail: #f85149; --info: #8b949e; --line: #30363d; } }
+    body { font: 14px/1.5 -apple-system, system-ui, sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p { margin: 0 0 16px; color: var(--info); }
+    #verdict { font-size: 16px; font-weight: 600; margin: 16px 0; }
+    table { border-collapse: collapse; width: 100%; }
+    td { border-top: 1px solid var(--line); padding: 8px 10px; vertical-align: top; overflow-wrap: anywhere; }
+    td:first-child { width: 28px; font-weight: 700; }
+    td:nth-child(2) { width: 220px; }
+    .ok td:first-child { color: var(--ok); }
+    .fail td:first-child { color: var(--fail); }
+    .info td:first-child { color: var(--info); }
+    textarea { width: 100%; height: 220px; margin-top: 16px; font: 12px/1.4 ui-monospace, Menlo, monospace; box-sizing: border-box; }
+    button { font: inherit; padding: 6px 14px; margin: 16px 8px 0 0; }
+  </style>
+</head>
+<body>
+  <h1>ChromeProTab 검사</h1>
+  <p>이 프로필에서 확장 경로를 쓸 수 있는지 확인합니다. 탭 제목과 URL은 표시하지 않습니다.</p>
+  <div id="verdict">검사 중…</div>
+  <table><tbody id="rows"></tbody></table>
+  <button id="rerun">다시 검사</button>
+  <button id="copy">결과 복사</button>
+  <textarea id="summary" readonly></textarea>
+  <script src="check.js"></script>
+</body>
+</html>
