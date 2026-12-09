@@ -14,6 +14,14 @@ if arguments.contains("--close-test") {
     DevTools.closeTest()
     exit(0)
 }
+if let index = arguments.firstIndex(of: "--route"), arguments.indices.contains(index + 1) {
+    DevTools.route(arguments[index + 1], closeAfter: arguments.contains("--close"))
+    exit(0)
+}
+if arguments.contains("--make-tab-test") {
+    DevTools.makeTabTest()
+    exit(0)
+}
 if arguments.contains("--bounds-test") {
     DevTools.boundsTest()
     exit(0)

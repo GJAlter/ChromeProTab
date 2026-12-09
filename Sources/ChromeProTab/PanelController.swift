@@ -195,8 +195,11 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         refresh()
     }
 
+    var onProfiles: (([String]) -> Void)? // 프로필 목록을 읽을 때마다 부른다
+
     private func apply(_ new: SourceSnapshot) {
         snapshot = new
+        if !new.profiles.isEmpty { onProfiles?(new.profiles.map(\.id)) }
         placeInitiallyIfNeeded()
         if presentPending {
             // 처음 띄울 때는 자리를 먼저 잡고 보여 준다. 저장된 위치에 한 번 떴다가 옮겨지는 깜빡임을 막는다.
@@ -489,6 +492,12 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         }
         displayNames = ProfileStyle.displayNames(profileIDs: ids, aliases: aliases)
         return snapshot.profiles.map { ChromeProfile(id: $0.id, name: displayNames[$0.id] ?? $0.name, expectedDisplayNames: $0.expectedDisplayNames) }
+    }
+
+    /// 링크 선택 창과 설정 창이 패널과 같은 이름·색을 쓰도록 내보낸다.
+    func profileStyles(for ids: [String]) -> [LinkOpener.ProfileStyleInfo] {
+        let names = ProfileStyle.displayNames(profileIDs: ids, aliases: aliases)
+        return ids.map { LinkOpener.ProfileStyleInfo(id: $0, name: names[$0] ?? $0, color: color(forKey: $0)) }
     }
 
     private func color(forKey key: String) -> NSColor {

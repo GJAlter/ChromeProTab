@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let source = AppleEventTabSource()
     private let observer = ChromeObserver()
     private var controller: PanelController!
+    private let linkStore = LinkSettingsStore()
+    private var linkOpener: LinkOpener!
+    private var settingsWindow: SettingsWindowController!
+    private var pendingLinks: [(URL, Bool)] = [] // 앱이 링크로 켜졌을 때 준비 전에 받은 링크
     private var statusItem: NSStatusItem!
     private var timer: Timer?
     private var enabled: Bool {
@@ -22,8 +26,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.alwaysVisible = alwaysVisible
     }
 
+    /// 링크로 앱이 켜지는 경우를 놓치지 않도록 여기서 처리기를 등록한다.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)), forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleGetURL(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: text) else { return }
+        receive(url)
+    }
+
+    /// Finder 에서 연 HTML 파일 등. 프로필 규칙은 주소에만 쓰므로 파일은 Chrome 에 넘긴다.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        urls.forEach(receive)
+    }
+
+    private func receive(_ url: URL) {
+        let optionHeld = NSEvent.modifierFlags.contains(.option)
+        guard let linkOpener else {
+            pendingLinks.append((url, optionHeld))
+            return
+        }
+        linkOpener.handle(url, optionHeld: optionHeld)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = PanelController(source: source)
+        settingsWindow = SettingsWindowController(store: linkStore)
+        linkOpener = LinkOpener(source: source, store: linkStore) { [weak self] ids in self?.controller.profileStyles(for: ids) ?? [] }
+        controller.onProfiles = { [weak self] ids in
+            guard let self else { return }
+            self.linkStore.updateKnownProfiles(ids)
+            self.linkStore.displayNames = Dictionary(uniqueKeysWithValues: self.controller.profileStyles(for: ids).map { ($0.id, $0.name) })
+        }
+        if linkStore.displayNames.isEmpty, !linkStore.settings.knownProfiles.isEmpty {
+            linkStore.displayNames = Dictionary(uniqueKeysWithValues: controller.profileStyles(for: linkStore.settings.knownProfiles).map { ($0.id, $0.name) })
+        }
+        pendingLinks.forEach { linkOpener.handle($0.0, optionHeld: $0.1) }
+        if CommandLine.arguments.contains("--show-settings") { settingsWindow.show() } // 개발 확인용
+        if CommandLine.arguments.contains("--show-chooser"), let url = URL(string: "https://www.example.com/") { linkOpener.showChooser(for: url) } // 개발 확인용
+        pendingLinks = []
         observer.onChange = { [weak self] in
             guard let self, self.controller.panel.isVisible else { return }
             self.controller.refresh()
@@ -76,6 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hidden.submenu = submenu
             menu.addItem(hidden)
         }
+        let settings = NSMenuItem(title: "설정…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
         let coloredIcon = NSMenuItem(title: "메뉴바 아이콘에 색 표시", action: #selector(toggleColoredIcon), keyEquivalent: "")
         coloredIcon.target = self
         coloredIcon.state = showsIconColors ? .on : .off
@@ -115,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusIcon() { statusItem.button?.image = MenuBarIcon.image(colored: showsIconColors) }
 
+    @objc private func openSettings() { settingsWindow.show() }
+
     @objc private func toggleColoredIcon() {
         showsIconColors.toggle()
         updateStatusIcon()
@@ -146,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 다른 디스플레이의 앱이 포커스를 가져가도 패널은 남고, 같은 디스플레이에서 다른 앱 창이 앞에 오면 숨는다.
     private func updateVisibility() {
         let chromeIsFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == ChromeEvents.bundleIdentifier
-        let shouldShow = enabled && (alwaysVisible || chromeIsFront || NSApp.isActive || controller.isPresentingDialog || chromeIsTopmostOnPanelScreen())
+        let shouldShow = enabled && (alwaysVisible || chromeIsFront || (NSApp.isActive && !LinkChooser.isShowing) || controller.isPresentingDialog || chromeIsTopmostOnPanelScreen())
         Trace.log("visibility front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?") show=\(shouldShow)")
         if shouldShow { show() } else if controller.panel.isVisible { hide() }
     }

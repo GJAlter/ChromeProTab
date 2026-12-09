@@ -81,6 +81,46 @@ enum DevTools {
         }
     }
 
+    /// --route <주소> [--close]: 저장된 규칙으로 링크를 실제로 열어 보고 결과를 출력한다. --close 면 새로 만든 탭을 닫는다.
+    static func route(_ address: String, closeAfter: Bool) {
+        guard let url = URL(string: address) else { return print("주소 형식 오류") }
+        let source = AppleEventTabSource()
+        let settings = LinkSettingsStore().settings
+        var finished = false
+        source.openLink(url, switchToExisting: settings.switchToExistingTab, decide: { snapshot, front in
+            let decision = LinkRules.decide(url, settings: settings, frontProfile: front, knownProfiles: Set(snapshot.profiles.map(\.id)))
+            print("결정: \(decision) (맨 앞 프로필: \(front ?? "없음"))")
+            return decision
+        }, ask: {
+            print("선택 창을 띄울 차례(개발 명령에서는 띄우지 않음)")
+        }, completion: { outcome in
+            print("결과: \(outcome)")
+            if closeAfter, case .newTab(let windowID, let tabID?) = outcome {
+                try? ChromeEvents().closeTab(tabID: tabID, windowID: windowID)
+                print("만든 탭을 닫음")
+            }
+            finished = true
+        })
+        let deadline = Date().addingTimeInterval(20)
+        while !finished && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    }
+
+    /// --make-tab-test: 맨 뒤 창에 example.com 탭을 만들어 활성 탭이 되는지 보고 닫는다.
+    static func makeTabTest() {
+        let events = ChromeEvents()
+        do {
+            guard let target = try events.fetchWindows().filter({ !$0.minimized }).max(by: { $0.zIndex < $1.zIndex }) else { return print("창 없음") }
+            let tabID = try events.makeTab(url: "https://example.com/?chromeprotab-test", windowID: target.id)
+            let after = try events.fetchWindows().first { $0.id == target.id }
+            let active = after?.activeTab
+            print("만든 탭=\(tabID ?? "?") 탭 수 \(target.tabs.count)→\(after?.tabs.count ?? -1) 활성 탭이 새 탭=\(active?.id == tabID) 주소 일치=\(active?.url.hasPrefix("https://example.com/") == true)")
+            if let tabID { try events.closeTab(tabID: tabID, windowID: target.id) }
+            print("닫은 뒤 탭 수 \((try events.fetchWindows().first { $0.id == target.id })?.tabs.count ?? -1)")
+        } catch {
+            print("실패: \(error)")
+        }
+    }
+
     /// --bounds-test: 뒤에 있는 창을 1px 옮겼다 되돌려, 요청한 프레임이 그대로 적용되는지 본다.
     static func boundsTest() {
         let events = ChromeEvents()

@@ -55,6 +55,7 @@ final class AppleEventTabSource: TabSource {
     private var nudgedAt: [String: Date] = [:] // 옮겨 본 창. 실패해도 한동안은 다시 옮기지 않는다.
     private let nudgeRetryInterval: TimeInterval = 20
     private var expectedAXWindows = 0
+    private var allWindows: [ChromeWindow] = [] // 숨긴 프로필까지 포함한 마지막 창 목록. 링크를 열 때 쓴다(collector 큐 전용)
     private var savedMapping: [String: String] = [:]
     // 창 ID 는 Chrome 이 켜져 있는 동안만 유효하므로 Chrome 프로세스 번호와 함께 저장한다. 창 ID 와 프로필 이름만 저장하고 탭 정보는 저장하지 않는다.
     private static let mappingKey = "windowProfileMapping"
@@ -201,6 +202,7 @@ final class AppleEventTabSource: TabSource {
             previousWindowIDs = Set(windows.map(\.id))
             nudgedAt = nudgedAt.filter { previousWindowIDs.contains($0.key) }
             saveMappingIfChanged()
+            allWindows = windows
             snapshot.windows = windows.filter { window in !(resolver.profileIDByWindow[window.id].map(hiddenProfiles.contains) ?? false) }
             snapshot.profileIDByWindow = resolver.profileIDByWindow
             snapshot.profiles = profiles
@@ -258,5 +260,121 @@ final class AppleEventTabSource: TabSource {
         guard !names.isEmpty else { return }
         profiles = names.map { ChromeProfile(id: $0, name: $0, expectedDisplayNames: [$0]) }
         resolver.prune(keepingProfiles: Set(names)) // 이름이 바뀐 프로필의 창은 다시 맞춘다
+    }
+}
+
+// MARK: - 링크를 프로필로 열기
+
+enum LinkOutcome: Equatable {
+    case switchedToExistingTab
+    case newTab(windowID: String, tabID: String?)
+    case openedProfile(windowID: String)
+    case asked
+    case passedThrough(String) // 이유. 주소는 담지 않는다.
+}
+
+extension AppleEventTabSource {
+    /// 다른 앱에서 받은 링크를 연다. decide 는 collector 큐에서 최신 스냅숏으로 부른다. ask 와 completion 은 메인 스레드에서 부른다.
+    /// 어떤 경우에도 링크를 버리지 않는다: 정할 수 없거나 실패하면 Chrome 에 그대로 넘긴다.
+    func openLink(_ url: URL, switchToExisting: Bool, decide: @escaping (SourceSnapshot, String?) -> LinkDecision, ask: @escaping () -> Void, completion: ((LinkOutcome) -> Void)? = nil) {
+        queue.async {
+            let outcome = self.routeLink(url, switchToExisting: switchToExisting, decide: decide)
+            DispatchQueue.main.async {
+                if outcome == .asked { ask() }
+                completion?(outcome)
+            }
+        }
+    }
+
+    /// 선택 창에서 고른 프로필로 연다.
+    func openLink(_ url: URL, inProfile profileID: String, switchToExisting: Bool, completion: ((LinkOutcome) -> Void)? = nil) {
+        openLink(url, switchToExisting: switchToExisting, decide: { _, _ in .profile(profileID) }, ask: {}, completion: completion)
+    }
+
+    private func routeLink(_ url: URL, switchToExisting: Bool, decide: (SourceSnapshot, String?) -> LinkDecision) -> LinkOutcome {
+        guard ensureChromeRunning() else { return passThrough(url, "Chrome 을 켜지 못함") }
+        let snapshot = collect()
+        guard snapshot.status == .ok else { return passThrough(url, "Chrome 창을 읽지 못함") }
+        guard snapshot.accessibilityTrusted, !snapshot.profiles.isEmpty else { return passThrough(url, "프로필을 알 수 없음") }
+        let mapping = snapshot.profileIDByWindow
+        let front = allWindows.filter { !$0.minimized }.min { $0.zIndex < $1.zIndex }.flatMap { mapping[$0.id] }
+        switch decide(snapshot, front) {
+        case .passThrough: return passThrough(url, "규칙·기본 프로필 없음")
+        case .ask: return .asked
+        case .profile(let id): return open(url, inProfile: id, mapping: mapping, switchToExisting: switchToExisting)
+        }
+    }
+
+    private func open(_ url: URL, inProfile id: String, mapping: [String: String], switchToExisting: Bool) -> LinkOutcome {
+        let address = url.absoluteString
+        let windows = allWindows.filter { mapping[$0.id] == id }.sorted { ($0.minimized ? 1 : 0, $0.zIndex) < ($1.minimized ? 1 : 0, $1.zIndex) }
+        do {
+            if switchToExisting, let wanted = LinkRules.normalized(address) {
+                for window in windows {
+                    if let tab = window.tabs.first(where: { LinkRules.normalized($0.url) == wanted }) {
+                        try events.activate(tabID: tab.id, windowID: window.id)
+                        try events.bringToFront()
+                        return .switchedToExistingTab
+                    }
+                }
+            }
+            if let window = windows.first {
+                let tabID = try events.makeTab(url: address, windowID: window.id)
+                try events.raise(windowID: window.id)
+                try events.bringToFront()
+                return .newTab(windowID: window.id, tabID: tabID)
+            }
+            // 프로필이 닫혀 있다. 프로필 메뉴로 창을 띄우고, 누르기 전에 없던 창의 빈 탭에 주소를 넣는다.
+            let before = Set(try events.fetchWindows().map(\.id))
+            guard ChromeProfilesMenu.open(name: id) else { return passThrough(url, "프로필 메뉴를 누르지 못함") }
+            let deadline = Date().addingTimeInterval(6)
+            while Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.15)
+                guard let created = try? events.fetchWindows().first(where: { !before.contains($0.id) }) else { continue }
+                try events.setActiveTabURL(address, windowID: created.id)
+                try events.raise(windowID: created.id)
+                try events.bringToFront()
+                return .openedProfile(windowID: created.id)
+            }
+            return passThrough(url, "프로필 창이 뜨지 않음")
+        } catch {
+            return passThrough(url, "Chrome 명령 실패")
+        }
+    }
+
+    /// Chrome 이 꺼져 있으면 켜고, 창 목록을 읽을 수 있을 때까지 기다린다.
+    private func ensureChromeRunning() -> Bool {
+        if !NSRunningApplication.runningApplications(withBundleIdentifier: ChromeEvents.bundleIdentifier).isEmpty { return true }
+        guard let chrome = ChromeLauncher.chromeURL else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: chrome, configuration: configuration)
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.25)
+            if let windows = try? events.fetchWindows(), !windows.isEmpty {
+                Thread.sleep(forTimeInterval: 0.5) // 처음 뜬 창들의 제목이 잡히도록 잠시 더 기다린다
+                return true
+            }
+        }
+        return false
+    }
+
+    private func passThrough(_ url: URL, _ reason: String) -> LinkOutcome {
+        Trace.log("link passed through: \(reason)")
+        ChromeLauncher.open(url)
+        return .passedThrough(reason)
+    }
+}
+
+/// 이 앱이 기본 브라우저일 때 주소를 그냥 열면 다시 이 앱으로 돌아오므로, 항상 Chrome 을 지정해서 넘긴다.
+enum ChromeLauncher {
+    static var chromeURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: ChromeEvents.bundleIdentifier) }
+
+    static func open(_ url: URL) {
+        guard let chrome = chromeURL else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open([url], withApplicationAt: chrome, configuration: configuration)
     }
 }

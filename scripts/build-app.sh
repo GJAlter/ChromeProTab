@@ -31,6 +31,9 @@ if [[ "${1:-}" == "--install" ]]; then
   mkdir -p "$HOME/Applications"
   rm -rf "$target"
   cp -R "$app" "$target"
+  # 빌드 폴더의 사본이 기본 브라우저 목록에 함께 나오지 않도록 등록을 지운다
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/$app" 2>/dev/null || true
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target" 2>/dev/null || true
   open "$target"
   echo "installed and launched: $target"
 else

@@ -82,6 +82,30 @@ struct ChromeEvents {
         try set(property("pidx", of: window), to: .init(int32: 1))
     }
 
+    /// 창 끝에 새 탭을 만들고 그 탭의 ID 를 돌려준다. 주소는 데이터로만 넘긴다.
+    @discardableResult func makeTab(url: String, windowID: String) throws -> String? {
+        guard let windowNumber = Int32(windowID) else { throw ChromeEventsError.inconsistent }
+        let window = specifier(want: "cwin", form: "ID  ", selector: .init(int32: windowNumber), from: nil)
+        let location = NSAppleEventDescriptor.record()
+        location.setDescriptor(every("CrTb", of: window), forKeyword: code("kobj"))
+        location.setDescriptor(.init(enumCode: code("end ")), forKeyword: code("kpos"))
+        let properties = NSAppleEventDescriptor.record()
+        properties.setDescriptor(.init(string: url), forKeyword: code("URL "))
+        let request = event(eventClass: "core", eventID: "crel")
+        request.setParam(.init(typeCode: code("CrTb")), forKeyword: code("kocl"))
+        request.setParam(location.coerce(toDescriptorType: code("insl")) ?? location, forKeyword: code("insh"))
+        request.setParam(properties, forKeyword: code("prdt"))
+        let created = try send(request)
+        return try? get(property("ID  ", of: created)).stringValue
+    }
+
+    /// 창의 활성 탭 주소를 바꾼다. 프로필을 새로 열었을 때 그 창의 빈 탭을 쓰려고 둔다.
+    func setActiveTabURL(_ url: String, windowID: String) throws {
+        guard let windowNumber = Int32(windowID) else { throw ChromeEventsError.inconsistent }
+        let window = specifier(want: "cwin", form: "ID  ", selector: .init(int32: windowNumber), from: nil)
+        try set(property("URL ", of: property("acTa", of: window)), to: .init(string: url))
+    }
+
     func closeTab(tabID: String, windowID: String) throws {
         guard let windowNumber = Int32(windowID), let tabNumber = Int32(tabID) else { throw ChromeEventsError.inconsistent }
         let window = specifier(want: "cwin", form: "ID  ", selector: .init(int32: windowNumber), from: nil)
