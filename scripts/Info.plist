@@ -6,6 +6,8 @@
   <string>local.chromeprotab</string>
   <key>CFBundleName</key>
   <string>ChromeProTab</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleExecutable</key>
   <string>ChromeProTab</string>
   <key>CFBundlePackageType</key>

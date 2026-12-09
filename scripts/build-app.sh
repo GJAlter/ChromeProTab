@@ -10,6 +10,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp .build/release/ChromeProTab "$app/Contents/MacOS/ChromeProTab"
 cp scripts/Info.plist "$app/Contents/Info.plist"
+mkdir -p "$app/Contents/Resources"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns" # 아이콘을 바꾸려면 swift scripts/make-icon.swift
 
 identity="${CODESIGN_IDENTITY:-}"
 if [[ -z "$identity" ]] && security find-identity -v -p codesigning | grep -q '"ChromeProTab Local Signing"'; then

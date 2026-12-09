@@ -76,6 +76,7 @@ CODESIGN_IDENTITY="인증서 이름" ./scripts/build-app.sh --install
 - 패널 사용
 - Chrome 창을 패널 옆에 정렬 / 직접 옮긴 창도 다시 끌어오기 / 옮긴 창 지금 다시 정렬
 - 숨긴 프로필 다시 표시
+- 메뉴바 아이콘에 색 표시 (끄면 macOS 기본 단색 아이콘)
 - 로그인 시 실행
 - 권한 상태 확인
 
@@ -124,6 +125,7 @@ Google Chrome (프로세스 1개, 모든 프로필)
 swift build                # 디버그 빌드
 ./scripts/test.sh          # 단위 테스트 (Swift Testing)
 ./scripts/build-app.sh     # 앱 번들 조립·서명 → build/ChromeProTab.app
+swift scripts/make-icon.swift  # 앱 아이콘(Resources/AppIcon.icns) 다시 만들기
 ```
 
 `./scripts/test.sh`는 Xcode 없이 Command Line Tools만 있을 때도 Swift Testing을 찾도록 경로를 지정합니다. Xcode가 있으면 `swift test`로도 됩니다.
@@ -163,6 +165,7 @@ Sources/
   ChromeProTabCore/   순수 로직: 창–프로필 대응, 창 정렬 판단, 패널 행 구성, 파비콘 대상·아이콘 태그 해석
   ChromeProTab/       앱: 패널 UI, Apple Event·손쉬운 사용 수집, 창 이벤트, 파비콘 받기
 Tests/ChromeProTabCoreTests/
+Resources/AppIcon.icns  앱 아이콘 (scripts/make-icon.swift 로 생성)
 scripts/              빌드·테스트·검증 스크립트
 docs/PLAN.md          설계 문서
 ```

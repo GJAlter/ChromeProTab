@@ -4,6 +4,7 @@ import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let enabledKey = "panelEnabled"
+    private static let coloredIconKey = "menuBarIconColored"
     private static let pollInterval: TimeInterval = 3 // 창 이벤트로 잡히지 않는 백그라운드 탭 변화용
 
     private let alwaysVisible: Bool
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observer.onWindowCreated = { [weak self] in self?.controller.snapNewWindows() }
         observer.onDeactivated = { [weak self] in self?.chromeDeactivated() }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "ChromeProTab")
+        updateStatusIcon()
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -75,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hidden.submenu = submenu
             menu.addItem(hidden)
         }
+        let coloredIcon = NSMenuItem(title: "메뉴바 아이콘에 색 표시", action: #selector(toggleColoredIcon), keyEquivalent: "")
+        coloredIcon.target = self
+        coloredIcon.state = showsIconColors ? .on : .off
+        menu.addItem(coloredIcon)
         let login = NSMenuItem(title: "로그인 시 실행", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -101,6 +106,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func unhideProfile(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         controller.setHidden(false, profileID: id)
+    }
+
+    private var showsIconColors: Bool {
+        get { UserDefaults.standard.object(forKey: Self.coloredIconKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: Self.coloredIconKey) }
+    }
+
+    private func updateStatusIcon() { statusItem.button?.image = MenuBarIcon.image(colored: showsIconColors) }
+
+    @objc private func toggleColoredIcon() {
+        showsIconColors.toggle()
+        updateStatusIcon()
     }
 
     @objc private func toggleLaunchAtLogin() {
