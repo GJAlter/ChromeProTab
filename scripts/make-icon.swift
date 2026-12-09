@@ -1,4 +1,4 @@
-// 앱 아이콘(Resources/AppIcon.icns)을 만든다. 사용: swift scripts/make-icon.swift
+// 앱 아이콘(Resources/AppIcon.icns)과 README 용 이미지(docs/images/icon.png)를 만든다. 사용: swift scripts/make-icon.swift
 // 1024 기준 좌표(위쪽 원점)로 그리며, 크기가 작아질수록 디테일을 줄인 모양을 쓴다.
 import AppKit
 
@@ -110,6 +110,8 @@ for points in [16, 32, 128, 256, 512] {
     try png(pixels: points * 2).write(to: iconset.appendingPathComponent("icon_\(points)x\(points)@2x.png"))
 }
 try png(pixels: 1024).write(to: root.appendingPathComponent("build/AppIcon-1024.png"))
+try FileManager.default.createDirectory(at: root.appendingPathComponent("docs/images"), withIntermediateDirectories: true)
+try png(pixels: 512).write(to: root.appendingPathComponent("docs/images/icon.png")) // README 용
 
 let resources = root.appendingPathComponent("Resources")
 try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)

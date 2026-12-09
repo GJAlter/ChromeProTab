@@ -1,6 +1,10 @@
-# ChromeProTab
+<p align="center">
+  <img src="docs/images/icon.png" width="128" height="128" alt="ChromeProTab 앱 아이콘">
+</p>
 
-여러 Chrome 프로필의 창과 탭을 화면 가장자리의 세로 패널 하나에 모아 보여 주는 macOS 메뉴바 앱입니다.
+<h1 align="center">ChromeProTab</h1>
+
+<p align="center">여러 Chrome 프로필의 창과 탭을 화면 가장자리의 세로 패널 하나에 모아 보여 주는 macOS 메뉴바 앱입니다.</p>
 
 Chrome은 프로필마다 창이 따로 뜨고, 다른 프로필의 탭을 보려면 창을 찾아 오가야 합니다. ChromeProTab은 모든 프로필의 탭을 **프로필 → 창 → 탭** 순서로 한곳에 보여 주고, 클릭 한 번으로 그 탭으로 전환합니다. Chrome 창들을 패널 옆 같은 자리에 겹쳐 두기 때문에, 탭을 바꾸면 창이 바뀌는 대신 내용만 바뀌는 것처럼 보입니다.
 
@@ -125,7 +129,7 @@ Google Chrome (프로세스 1개, 모든 프로필)
 swift build                # 디버그 빌드
 ./scripts/test.sh          # 단위 테스트 (Swift Testing)
 ./scripts/build-app.sh     # 앱 번들 조립·서명 → build/ChromeProTab.app
-swift scripts/make-icon.swift  # 앱 아이콘(Resources/AppIcon.icns) 다시 만들기
+swift scripts/make-icon.swift  # 앱 아이콘(Resources/AppIcon.icns)과 README 아이콘 이미지 다시 만들기
 ```
 
 `./scripts/test.sh`는 Xcode 없이 Command Line Tools만 있을 때도 Swift Testing을 찾도록 경로를 지정합니다. Xcode가 있으면 `swift test`로도 됩니다.
