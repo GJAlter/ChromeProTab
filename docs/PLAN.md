@@ -1,23 +1,20 @@
 # ChromeProTab — Chrome 프로필 통합 패널 계획서
 
 - 작성일: 2026-12-08
-- 상태: 설계 결정은 끝났다(10절). 회사 프로필은 정책으로 확장 설치가 막힌 것을 확인했고, 그에 따라 AppleScript/AX 경로를 주 경로로 삼았다. 8절의 남은 항목은 각 단계에서 확인한다.
+- 상태: Phase 0~3 구현 완료. 회사 프로필은 정책으로 확장 설치가 막힌 것을 확인했고, 그에 따라 AppleScript/AX 경로만 쓴다. 확장 프로그램 경로는 하지 않기로 했다(2026-12-09).
 - 이 문서는 원 브리프를 로컬 실험과 공식 문서 대조로 검토해 보완한 것이다. 원 브리프와 달라진 결정은 0절에 모았다.
 
 ## 0. 원 브리프 대비 바뀐 점
 
 | # | 원 브리프 | 변경 | 근거 |
 |---|---|---|---|
-| 1 | 창 정렬은 손쉬운 사용 API(`AXUIElement`)로 한다 | 창 ID를 지정하는 방식으로 한다(AppleScript `set bounds of window id`, 확장 경로에서는 `chrome.windows.update`) | 창을 같은 프레임에 겹치면 위치·크기로 AX 창을 구분할 수 없게 된다. 창 ID 지정은 겹쳐도 정확하다 |
+| 1 | 창 정렬은 손쉬운 사용 API(`AXUIElement`)로 한다 | 창 ID를 지정하는 방식으로 한다(Apple Event `set bounds of window id`) | 창을 같은 프레임에 겹치면 위치·크기로 AX 창을 구분할 수 없게 된다. 창 ID 지정은 겹쳐도 정확하다 |
 | 2 | 손쉬운 사용 권한은 창 정렬에 쓴다 | 자동화·손쉬운 사용 두 권한을 계속 쓰되, 손쉬운 사용은 읽기(창 제목·알림)에만 쓴다 | 회사 프로필이 확장을 못 써서 권한 없는 구성은 불가능하다. 6.3절 |
-| 3 | 프로필 식별은 창 제목 → Local State → 확장 순으로 시도 | 확장 경로는 `gaia_id` 매칭이 1순위, 창 제목은 PoC 전용 | AX 제목에만 프로필 이름이 붙는 것을 확인했다(3절). 표시 이름은 중복·변경될 수 있지만 `gaia_id`는 고정이다 |
-| 4 | `getProfileUserInfo`의 이메일을 맞춘다 | `{accountStatus: 'ANY'}`로 호출하고 `id`(gaia id)를 맞춘다 | 기본값 `SYNC`는 동기화를 켠 계정만 돌려준다. `Profile 1`은 동기화 미동의 상태라 기본값이면 빈 값이 온다 |
-| 5 | 이벤트별 증분 메시지(생성·삭제·갱신…) | 이벤트 발생 시 디바운스 후 프로필 전체 스냅샷을 다시 보낸다 | Chrome → 호스트 한도는 64MiB라 스냅샷이 충분히 들어간다. 증분 동기화 버그 계열이 통째로 사라진다 |
-| 6 | AppleScript 폴링은 PoC 후 확장으로 대체된다 | AppleScript/AX가 주 경로이고, 확장은 개인 프로필용 선택 단계(Phase 4)다 | 회사 프로필(`Profile 2`)은 확장 설치가 정책으로 차단된다(확인 완료). AppleScript는 모든 프로필을 한 번에 읽는다 |
+| 6 | AppleScript 폴링은 PoC 후 확장 프로그램으로 대체된다 | AppleScript/AX만 쓴다. 확장 프로그램 경로는 하지 않는다(2026-12-09 결정) | 회사 프로필(`Profile 2`)은 확장 설치가 정책으로 차단된다(확인 완료). AppleScript는 모든 프로필을 한 번에 읽는다 |
 | 9 | 1~2초 폴링 | `AXObserver` 알림으로 즉시 폴링 + 3초 주기 폴링 | 손쉬운 사용 권한이 어차피 필요하므로 알림을 써서 지연을 줄인다 |
 | 10 | 프로필 목록은 `Local State` 파일에서 읽는다 | Chrome의 프로필 메뉴에서 읽고, 닫힌 프로필도 그 메뉴 항목을 눌러 연다 | macOS가 설치된 앱의 Chrome 데이터 폴더 접근을 막는다. 메뉴의 이름은 창 제목의 이름과 같은 문자열이라 이름 계산도 필요 없다 |
 | 7 | Xcode 전제 | SwiftPM + 번들 조립 스크립트 | Xcode가 없고 Command Line Tools만 있다(2절) |
-| 8 | 보안 항목 없음 | 6절 추가 | 탭 URL·제목은 민감 정보이고, 소켓이 TCC 우회 통로가 될 수 있다 |
+| 8 | 보안 항목 없음 | 6절 추가 | 탭 URL·제목은 민감 정보다 |
 
 ## 1. 목표와 완료 기준
 
@@ -43,7 +40,6 @@ macOS에서 Chrome을 프로필별로 따로 써야 하는 불편을 줄인다. 
 | 코드 서명 | 유효한 서명 인증서 2개 보유 | PoC에서 TCC 권한을 빌드 간에 유지하는 데 쓴다(6.3절) |
 | 디스플레이 | 3대 (내장 1512pt 폭 + 외장 2560pt 폭 2대) | 패널과 정렬 대상 디스플레이를 정해야 한다(10절) |
 | MDM | 미등록, 기기 수준 Chrome 정책 없음 | |
-| 네이티브 메시징 | 사용자 단위 `NativeMessagingHosts`에 타사 호스트 4개가 이미 동작 중 | 사용자 단위 매니페스트 경로가 유효함을 간접 확인 |
 
 프로필 3개:
 
@@ -73,37 +69,20 @@ macOS에서 Chrome을 프로필별로 따로 써야 하는 불편을 줄인다. 
 | AX ↔ CGWindowID | 비공개 API `_AXUIElementGetWindow`가 동작한다 |
 | Chrome 프로필 메뉴 | 메뉴 막대의 "프로필" 메뉴에 전체 프로필이 창 제목과 같은 표시 이름으로 나열된다. 항목 식별자는 `switchToProfileFromMenu:`이고 `AXPress`를 지원한다. Chrome 창이 다른 Space에 있어도 읽힌다 |
 | `Local State` 접근 | 설치된 앱에서는 읽을 수 없다(`Operation not permitted`). 터미널에서 실행한 프로세스는 터미널의 권한을 물려받아 읽힌다 |
-| AppleScript ID | 창 ID·탭 ID가 세션 ID 형태의 큰 정수다. 확장의 `windowId`·`tabId`와 같은 값으로 추정되며 Phase 4에서 확인한다 |
-
-공식 문서로 확인한 사실:
-
-| 항목 | 내용 |
-|---|---|
-| 메시지 크기 | 호스트 → Chrome 1MB, Chrome → 호스트 64MiB |
-| 매니페스트 경로 | 사용자 단위 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<이름>.json` |
-| `allowed_origins` | 와일드카드 불가 |
-| 호스트 인자 | macOS에서는 첫 인자로 호출자 origin(`chrome-extension://<id>/`)만 온다. 프로필 정보는 없다 |
-| 호스트 수명 | `connectNative`는 포트가 살아 있는 동안 호스트 프로세스를 유지한다 |
-| 서비스 워커 | Chrome 105부터 `connectNative` 포트가 서비스 워커를 살려 둔다. 호스트가 죽으면 포트가 닫히고 워커는 타이머 후 종료된다 |
-| `getProfileUserInfo` | `identity.email` 권한 필요. 반환 필드는 `email`, `id`뿐. 미로그인이면 빈 문자열. `accountStatus` 기본값은 `SYNC` |
-| `chrome.windows` | `onBoundsChanged` 있음(86+). `update`로 `left/top/width/height/focused/state` 설정 가능. `minimized/maximized/fullscreen` 상태는 위치·크기와 함께 지정할 수 없다. Window 객체에 프로필 식별자는 없다 |
+| AppleScript ID | 창 ID·탭 ID가 세션 ID 형태의 큰 정수다. Chrome이 켜져 있는 동안 유지된다 |
 
 ## 4. 구조
 
 ```
-Chrome (프로세스 1개)
- ├─ 프로필 A ─ 확장(서비스 워커) ─ connectNative ─▶ chromeprotab-host (릴레이, 프로필당 1개)
- ├─ 프로필 B ─ 확장(서비스 워커) ─ connectNative ─▶ chromeprotab-host          │
- └─ 프로필 C (회사, 확장 차단)                                                 │ Unix 도메인 소켓
-        ▲                                                                       ▼
-        └── AppleScript/AX (주 경로)   ◀────────────────────── ChromeProTab.app (메뉴바 상주, NSPanel)
-                                                                    └─ Local State 읽기 (프로필 목록)
+Google Chrome (프로세스 1개, 모든 프로필)
+   ├─ Apple Event ─────── 창·탭 목록, 탭 전환, 창 위치 (자동화 권한)
+   └─ 손쉬운 사용 API ─── 창 제목 끝의 프로필 이름, 창 이벤트, 프로필 메뉴 (손쉬운 사용 권한)
+             │
+             ▼
+   ChromeProTab.app (메뉴바 상주, 테두리 없는 NSPanel)
 ```
 
-- 앱은 `TabSource` 프로토콜 하나로 두 경로를 받는다. `ExtensionTabSource`(소켓)와 `AppleScriptTabSource`(폴링).
-- 주 경로는 `AppleScriptTabSource`다. 모든 프로필을 한 번에 읽는다.
-- Phase 4를 진행하면 프로필 단위로 경로를 고른다. 확장이 연결된 프로필은 확장 경로, 나머지는 AppleScript 경로. 한 프로필의 창을 두 경로에서 중복 표시하지 않는다.
-- 릴레이 연결 1개 = 프로필 1개 = 확장 인스턴스 1개. 연결이 살아 있는지가 "프로필이 실행 중인가"의 신호다.
+- 앱은 `TabSource` 프로토콜 뒤의 `AppleEventTabSource` 하나로 모든 프로필의 창·탭을 읽는다.
 
 ## 5. 상세 설계
 
@@ -118,98 +97,48 @@ Chrome (프로세스 1개)
 - 제목은 일반 텍스트로만 그린다(`NSTextField` 문자열, attributed/HTML 변환 금지).
 - 검색 필드(Phase 3)를 누를 때만 패널이 키 윈도우가 된다. non-activating 패널은 앱을 활성화하지 않고도 키 입력을 받는다.
 
-### 5.2 확장 (MV3)
+### 5.2 프로필 식별
 
-- 구성: `manifest.json` + `sw.js` 두 파일. 빌드 단계와 외부 의존성 없음. 프로필마다 "압축해제된 확장 프로그램 로드"로 같은 폴더를 올린다.
-- 권한: `tabs`, `nativeMessaging`, `storage`, `alarms`, `identity`, `identity.email`. `host_permissions`·콘텐츠 스크립트·`scripting` 없음.
-- `key`로 ID를 고정한다. 로컬에서 RSA 2048 키를 만들어 공개키(DER, base64)를 `key`에 넣는다. 개인키는 저장소에 두지 않는다.
-- 리스너는 모두 서비스 워커 최상위에서 등록한다: `tabs.onCreated/onRemoved/onUpdated/onMoved/onActivated/onAttached/onDetached/onReplaced`, `windows.onCreated/onRemoved/onFocusChanged/onBoundsChanged`, `runtime.onStartup/onInstalled`.
-- 어떤 이벤트든 80ms 디바운스 후 `chrome.windows.getAll({populate: true, windowTypes: ['normal']})` 결과를 스냅샷으로 보낸다.
-- `favIconUrl`은 `data:` URL이면 버리고, 그 외에는 Phase 3 전까지 보내지 않는다(6절).
-- 재연결: `onDisconnect`에서 1s → 2s → … 최대 30s 백오프. `chrome.alarms` 1분 주기로 포트가 없으면 다시 연결한다.
-
-### 5.3 호스트 릴레이 (`chromeprotab-host`)
-
-- Swift CLI, 같은 패키지의 두 번째 실행 타깃. stdin/stdout(4바이트 리틀엔디언 길이 + JSON)과 소켓(같은 프레이밍) 사이를 그대로 전달한다. 내용을 해석하지 않는다.
-- 첫 인자가 기대하는 `chrome-extension://<고정 ID>/`가 아니면 즉시 종료한다.
-- 앱이 꺼져 있으면 종료하지 않고 2초 간격으로 소켓 연결을 다시 시도한다. 연결되면 확장에 `appConnected`를 보내 hello + 스냅샷을 다시 받는다. (종료 후 재실행 방식보다 프로세스 생성이 적다.)
-- stdin EOF(프로필 종료·확장 비활성화)면 종료한다.
-- 프레임 길이 상한: 확장 → 앱 8MiB, 앱 → 확장 64KiB. 넘으면 연결을 끊는다.
-
-### 5.4 프로토콜 (v1)
-
-확장 → 앱:
-
-| type | 필드 |
-|---|---|
-| `hello` | `protocol`, `extensionVersion`, `gaiaId`(없으면 빈 문자열), `profileDir`(`chrome.storage.local`에 저장된 값, 없으면 생략) |
-| `snapshot` | `windows[]`: `id, focused, state, left, top, width, height, tabs[]` / `tabs[]`: `id, index, title, url, active, pinned, audible, groupId, status` |
-| `result` | `requestId`, `ok`, `error` |
-
-앱 → 확장 (이 5개가 전부다. 그 외 type은 확장이 무시한다):
-
-| type | 필드 | 확장 동작 |
-|---|---|---|
-| `appConnected` | | hello + snapshot 재전송 |
-| `activate` | `requestId, tabId, windowId` | `tabs.update(active)` 후 `windows.update(focused)` 순서. 탭을 먼저 바꿔야 이전 탭이 잠깐 보이지 않는다 |
-| `closeTab` | `requestId, tabId` | `tabs.remove` |
-| `setBounds` | `requestId, windowId, left, top, width, height` | `state`가 `normal`일 때만 `windows.update` |
-| `setProfileDir` | `profileDir` | `chrome.storage.local`에 저장 |
-
-`tabId`·`windowId`·좌표는 정수 검증 후 사용한다. URL을 여는 명령과 코드를 실행하는 명령은 두지 않는다.
-
-### 5.5 프로필 식별
-
-확장 경로(순서대로):
-
-1. `chrome.identity.getProfileUserInfo({accountStatus: 'ANY'})`의 `id`를 `Local State`의 `profile.info_cache.*.gaia_id`와 맞춘다. 현재 세 프로필 모두 이 방법으로 식별된다.
-2. `hello.profileDir`(이전에 저장한 값)가 있으면 그것을 쓴다.
-3. 둘 다 없으면 패널에 "미지정 프로필"로 표시하고, 사용자가 프로필을 고르면 `setProfileDir`로 저장한다.
-
-AppleScript/AX 경로: AX 제목에서 마지막 ` - Chrome - ` 뒤의 문자열을 Chrome **프로필 메뉴의 항목 제목**과 완전 일치로 맞춘다.
+AX 제목에서 마지막 ` - Chrome - ` 뒤의 문자열을 Chrome **프로필 메뉴의 항목 제목**과 완전 일치로 맞춘다.
 
 - 프로필 목록은 Chrome 메뉴 막대의 "프로필" 메뉴에서 읽는다(`ChromeProfilesMenu.swift`). 식별자가 `switchToProfileFromMenu:`인 항목들의 제목이 창 제목 끝의 표시 이름과 같은 문자열이다. 메뉴 이름은 언어마다 다르므로 첫 항목의 식별자로 메뉴를 찾는다.
 - 프로필의 식별자는 이 표시 이름이다. 디렉터리명(`Default`, `Profile 1`)은 알 수 없고 주 경로에서는 필요하지 않다.
 - 접미사 비교(`hasSuffix`)는 쓰지 않는다. 한 프로필의 이름이 다른 프로필 표기의 일부일 수 있고, 이 맥에서 실제로 그렇다.
 - 목록은 30초마다, 그리고 프로필이 확정되지 않은 창이 생길 때 다시 읽는다. 이름이 바뀐 프로필의 창은 다시 맞춘다.
 
-`Local State`는 앱이 읽지 않는다. macOS가 다른 앱의 데이터 폴더 접근을 막아서, 설치된 앱에서는 파일과 폴더 모두 `Operation not permitted`로 실패했다(2026-12-08 확인. 개발 중에는 터미널 권한을 물려받아 읽혀서 늦게 드러났다). 전체 디스크 접근 같은 큰 권한을 요구하는 대신 메뉴를 쓴다. `LocalState` 해석 코드는 확장 경로의 gaia id 대응용으로 Core에만 남겨 두었다.
+`Local State`는 앱이 읽지 않는다. macOS가 다른 앱의 데이터 폴더 접근을 막아서, 설치된 앱에서는 파일과 폴더 모두 `Operation not permitted`로 실패했다(2026-12-08 확인. 개발 중에는 터미널 권한을 물려받아 읽혀서 늦게 드러났다). 전체 디스크 접근 같은 큰 권한을 요구하는 대신 메뉴를 쓴다.
 
-### 5.6 탭 활성화
+### 5.3 탭 활성화
 
-- 확장 경로: `activate` 전송 → 앱이 `NSRunningApplication.activate()`로 Chrome을 앞으로. 패널이 non-activating이라 Chrome이 이미 앞이면 생략된다.
-- 주 경로: AppleScript로 `active tab index` 설정 + `index of window` 1 + `activate`. 스크립트 소스는 고정 문자열이고 ID는 정수 인자로만 넣는다.
+- Apple Event로 `active tab index` 설정 + `index of window` 1 + `activate`. 스크립트 소스는 고정 문자열이고 ID는 정수 인자로만 넣는다.
 - 최소화된 창과 다른 Space의 창이 앞으로 오는지는 8절 3번에서 확인한다.
 
-### 5.7 창 정렬 (Phase 2)
+### 5.4 창 정렬 (Phase 2)
 
 - 목표 프레임 = 패널이 있는 디스플레이의 `visibleFrame`에서 패널 폭을 뺀 영역. AppKit 좌표(좌하단 원점)를 Chrome 좌표(주 디스플레이 좌상단 원점)로 변환한다.
-- 대상: 확장이 보고한 `normal` 타입·`normal` 상태 창. `fullscreen`·`minimized`·`maximized`, 팝업·앱(PWA)·DevTools 창은 건드리지 않는다.
+- 대상: `normal` 모드의 일반 창. `fullscreen`·`minimized`·`maximized`, 팝업·앱(PWA)·DevTools 창은 건드리지 않는다.
 - 새 창은 스냅샷에 처음 나타난 시점에 맞춘다.
-- 사용자가 옮긴 창: `onBoundsChanged`로 감지한다. 설정 `다시 끌어오기`가 꺼져 있으면(기본) 그 창을 "분리됨"으로 표시하고 놔둔다. 패널의 "정렬" 버튼으로 다시 맞춘다.
-- 앱이 보낸 `setBounds`로 생긴 `onBoundsChanged`는 사용자 이동으로 치지 않는다(직전 요청 프레임과 같으면 무시).
 - 다른 디스플레이의 창을 끌어올지는 10절에서 정한다.
 - 주 경로에서는 AppleScript `set bounds of window id <id>`로 맞춘다. 대상 창은 AppleScript `mode = normal`, `minimized = false`이고 AX `AXFullScreen`이 아닌 창이다. 사용자 이동은 AX 이동·크기 변경 알림(없으면 폴링 비교)으로 감지한다.
-- 아래 `onBoundsChanged`·`setBounds` 항목은 확장 경로(Phase 4)에 해당한다.
 
-### 5.8 닫힌 프로필 열기
+### 5.5 닫힌 프로필 열기
 
 - 프로필 메뉴의 해당 항목에 `AXPress`를 수행한다. Chrome 자신의 "이 프로필로 전환" 메뉴를 누르는 것과 같다.
 - 누를 항목은 식별자 `switchToProfileFromMenu:`와 제목 완전 일치로 고르고, 앱이 가진 프로필 목록에 있는 이름만 받는다.
 - 디렉터리명을 알 수 없으므로 `open --args --profile-directory=`는 쓰지 않는다.
 
-### 5.9 AppleScript/AX 경로 상세
+### 5.6 AppleScript/AX 경로 상세
 
 - 수집: Apple Event 일괄 조회로 창별 `id, mode, minimized, bounds, active tab index`와 탭별 `id, title, URL`을 읽는다.
 - AX 창 열거: `AXWindows`(현재 Space)에 원격 토큰 열거(모든 Space)를 합치고 CGWindowID로 중복을 뺀다. 원격 토큰 API가 사라지면 `AXWindows`만 쓰고, 안 보이는 창은 "프로필 미상"으로 둔다.
-- 창–프로필 대응: AX 제목의 표시 이름으로 프로필을 정하고(5.5절), AX 창과 AppleScript 창은 활성 탭 제목 + 프레임 + `AXDocument`(URL)로 맞춘다. 그래도 여럿이면 AppleScript `index`로 가장 앞의 창부터 맞춘다.
+- 창–프로필 대응: AX 제목의 표시 이름으로 프로필을 정하고(5.2절), AX 창과 AppleScript 창은 활성 탭 제목 + 프레임 + `AXDocument`(URL)로 맞춘다. 그래도 여럿이면 AppleScript `index`로 가장 앞의 창부터 맞춘다.
 - 캐시: 창의 프로필은 바뀌지 않으므로 한 번 확정한 `창 ID → 프로필`을 창이 사라질 때까지 유지한다. 새 창은 생성 직후(맨 앞 창일 때) 확정한다. 창을 겹쳐 둔 뒤에는 캐시만 쓰므로 같은 프레임·같은 제목이어도 헷갈리지 않는다.
 - 제목·주소·위치가 모두 같은 창(2026-12-08 추가): 창을 같은 프레임에 겹쳐 쓰면 프로필마다 "새 탭" 창이 있는 상황이 흔하고, 이때는 위 단서로 가릴 수 없다. 이런 창만 1px씩 서로 다르게 옮긴 뒤 AX 창 목록을 읽고 바로 되돌려, 옮긴 프레임에 있는 AX 창의 프로필로 확정한다(`identifyByNudge`). 창마다 한 번만 하고, 방금 생긴 창은 제자리로 옮겨지는 중일 수 있어 다음 수집부터 대상으로 삼는다. 실제로 세 창 모두 확정되는 것을 확인했다.
 - 창의 앞뒤 순서는 단서로 쓰지 않는다. Chrome이 알려 주는 `index`가 1인 창과 AX의 메인 창이 서로 다른 경우를 확인했다(Chrome 창이 다른 Space에 있을 때).
 - AX 창 탐색 범위(2026-12-08 수정): 요소 번호는 Chrome을 쓰는 동안 계속 커진다. 오래 켜 둔 Chrome에서 창이 999, 1009, 1558번에 있었고, 0~999만 훑던 때는 뒤의 두 창을 못 찾았다. 찾은 번호를 기억해 먼저 확인하고, Chrome이 알려 준 창 개수만큼 못 찾았을 때만 그 뒤 4000개를, 그래도 모자라면 15초에 한 번 전체를 훑는다. 현재 Space의 창만으로 개수가 차면 훑지 않는다.
 - AX 목록이 덜 읽혔을 때의 오판 방지(2026-12-08 수정): 같은 AX 창을 두고 경쟁하는 창이 AX 창보다 많으면 확정하지 않는다. 이 검사가 없을 때는 "새 탭" 창 두 개가 하나뿐인 AX 창에 함께 붙어, 다른 프로필의 창이 엉뚱한 프로필로 표시됐다.
 - 확정하지 못한 창은 "프로필 미상" 섹션에 두고 다음 폴링에서 다시 시도한다. 1px 이동으로 짝짓기는 실패하면 20초 뒤 다시 시도한다.
-- 손쉬운 사용 권한은 읽기와 알림 수신에 쓰고, 동작은 닫힌 프로필을 여는 메뉴 항목 누르기 하나뿐이다(5.8절). AX로 창을 움직이거나 클릭을 합성하지 않는다(8절 3번의 보강이 필요해질 때만 `AXRaise` 추가).
+- 손쉬운 사용 권한은 읽기와 알림 수신에 쓰고, 동작은 닫힌 프로필을 여는 메뉴 항목 누르기 하나뿐이다(5.5절). AX로 창을 움직이거나 클릭을 합성하지 않는다(8절 3번의 보강이 필요해질 때만 `AXRaise` 추가).
 
 ## 6. 보안
 
@@ -219,10 +148,7 @@ AppleScript/AX 경로: AX 제목에서 마지막 ` - Chrome - ` 뒤의 문자열
 
 | 위협 | 평가 |
 |---|---|
-| 같은 사용자로 도는 다른 프로세스가 소켓에 붙어 탭 목록을 읽거나 명령을 보냄 | **주된 위협.** AppleScript로 같은 일을 하려면 자동화 권한 프롬프트를 거쳐야 하는데, 소켓은 그 문을 우회한다 |
 | 웹 페이지가 제목·URL에 악의적 문자열을 넣음 | 표시·로그·스크립트 조립 경로에서 차단 |
-| 다른 확장이 우리 호스트를 호출 | `allowed_origins` 고정 ID로 차단 |
-| 파비콘 등으로 방문 기록이 네트워크에 노출 | 앱이 네트워크를 쓰지 않도록 설계 |
 | 탭 정보가 디스크에 남음 | 메모리에만 보관 |
 | 파비콘 요청으로 방문 사실이 드러남 | 요청은 이미 접속 중인 사이트 자신에게만 가므로 새로 알게 되는 제3자는 없다. 다만 사내 서버·프록시 로그에는 브라우저가 아닌 프로그램의 요청으로 남는다 |
 | 사이트가 보낸 조작된 이미지 | 크기 제한 후 ImageIO로만 해석한다(브라우저와 같은 수준의 노출) |
@@ -232,22 +158,13 @@ AppleScript/AX 경로: AX 제목에서 마지막 ` - Chrome - ` 뒤의 문자열
 
 | 영역 | 통제 |
 |---|---|
-| 소켓 위치 | `~/Library/Application Support/ChromeProTab/ipc.sock`. 디렉터리 `0700`, 소켓 `0600`. `/tmp` 사용 금지 |
-| 소켓 피어 검증 | `LOCAL_PEERCRED`로 uid가 자신과 같은지, `LOCAL_PEERPID` + `proc_pidpath`로 피어 실행 파일이 설치된 `chromeprotab-host` 경로인지 확인. 다르면 즉시 끊는다 |
-| 단일 인스턴스 | 잠금 파일 `flock` 획득 후에만 기존 소켓을 지우고 새로 연다 |
-| 입력 검증 | 양방향 프레임 길이 상한(5.3절). `Codable`로 엄격히 디코드하고 모르는 type은 버린다. 디코드 실패 시 연결 종료 |
-| 명령 표면 | 앱 → 확장 명령 5종 고정. URL 열기·스크립트 실행 명령 없음 |
-| 확장 권한 | 5.2절의 6개. `host_permissions`·콘텐츠 스크립트 없음. 시크릿 모드 허용은 켜지 않는다 |
-| 호스트 매니페스트 | `path` 절대 경로, `allowed_origins`에 고정 ID 1개, 파일 권한 `0644`·실행 파일 `0755`(쓰기는 소유자만) |
-| 확장 키 | 개인키(`.pem`)는 생성 후 폐기하거나 저장소 밖에 둔다. `.gitignore`에 `*.pem` |
 | 표시 | 제목·URL은 일반 텍스트로만 렌더링, 길이 제한(제목 512자, URL 2048자) |
 | 로그 | 탭 제목·URL은 로그에 쓰지 않는다. 필요하면 `os_log`의 `privacy: .private` |
 | 저장 | 탭 데이터는 메모리에만. 디스크에는 설정(패널 위치·폭, 접기 상태, 정렬 옵션)만 |
 | 네트워크 | 파비콘 요청만 보낸다. 사이트당 첫 페이지 HTML 1번(경로·쿼리 없이 `/`, 512KB·`</head>`까지) + 아이콘 최대 3번 + `/favicon.ico` 1번이다(2026-12-09 사용자 결정으로 첫 페이지 요청 추가). 이전 설명: 파비콘 요청 한 가지만 보낸다(2026-12-08 사용자 결정으로 "네트워크 미사용" 원칙을 완화). 탭이 열려 있는 사이트 자신의 `https://<호스트>/favicon.ico`만 요청하고 제3자 서비스는 쓰지 않는다. 경로·쿼리는 보내지 않고, 쿠키·인증·디스크 캐시를 쓰지 않는다. http 페이지, `chrome://` 등 브라우저 페이지, localhost·점 없는 호스트·`.local`·사설 IP·IPv6 주소는 요청하지 않는다. 리다이렉트는 같은 규칙을 통과하는 https로 3회까지만 따른다. 응답은 200KB까지만 받아 ImageIO로 32px 비트맵으로 줄이고 원본은 버린다. 네트워크 코드는 `FaviconStore.swift` 한 파일에만 둔다. 숨긴 프로필의 탭은 수집 단계에서 버려지므로 요청도 나가지 않는다 |
-| 프로세스 실행 | `open`은 인자 배열로 실행, 프로필 디렉터리는 화이트리스트. Chrome 스위치(`--…`)가 섞일 수 있는 자유 입력 인자 금지 |
 | AppleScript | 소스는 컴파일 타임 상수, 가변 값은 정수 ID뿐. `execute javascript`는 쓰지 않고 Chrome의 "Apple Events의 JavaScript 허용"도 켜지 않는다 |
-| 의존성 | 서드파티 패키지 0개(Swift 표준 라이브러리·AppKit, 순수 JS) |
-| 시크릿 창 | 확장 경로에서는 보이지 않는다. AppleScript 경로에서는 `mode = incognito` 창을 걸러낸다 |
+| 의존성 | 서드파티 패키지 0개(Swift 표준 라이브러리·AppKit) |
+| 시크릿 창 | 창 ID·탭 개수만 남기고 제목·주소는 읽자마자 버린다 |
 
 ### 6.3 TCC 권한
 
@@ -260,7 +177,7 @@ AppleScript/AX 경로: AX 제목에서 마지막 ` - Chrome - ` 뒤의 문자열
 
 - `Info.plist`에 `NSAppleEventsUsageDescription`을 넣는다. 없으면 프롬프트 없이 거부된다.
 - ad-hoc 서명은 빌드마다 코드 해시가 바뀌어 TCC 승인이 풀린다. 보유한 서명 인증서로 항상 서명한다. 승인이 서명 주체에 묶이므로, 인증서 없이 바꿔치기한 바이너리는 권한을 이어받지 못한다. (배포용 서명·공증은 여전히 범위 밖이다.)
-- 손쉬운 사용 권한을 가진 앱은 다른 앱을 조작할 수 있는 위치에 있다. 앱은 AX를 읽기·알림에만 쓰고, 외부 입력(소켓·네트워크·파일)으로 AX 동작이 일어나는 경로를 만들지 않는다.
+- 손쉬운 사용 권한을 가진 앱은 다른 앱을 조작할 수 있는 위치에 있다. 앱은 AX를 읽기·알림에만 쓰고, 외부 입력(네트워크·파일)으로 AX 동작이 일어나는 경로를 만들지 않는다.
 - 앱 번들은 `~/Applications`에 두고 소유자만 쓸 수 있게 한다.
 
 ### 6.4 회사 프로필
@@ -271,14 +188,14 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 
 ## 7. 진행 단계
 
-회사 프로필이 확장을 못 쓰므로 AppleScript/AX 경로를 먼저 제품 수준으로 완성하고, 확장 경로는 마지막에 선택 사항으로 둔다. 각 단계는 통과 기준을 확인한 뒤 다음으로 넘어간다.
+회사 프로필이 확장을 못 쓰므로 AppleScript/AX 경로만으로 완성한다. 각 단계는 통과 기준을 확인한 뒤 다음으로 넘어간다.
 
 ### Phase 0 — 패널 + AppleScript/AX 수집 + 클릭 전환
 
 산출물: SwiftPM 패키지, `scripts/build-app.sh`(서명 포함), 패널 UI, `TabSource` 프로토콜, `AppleScriptTabSource`.
 
 - 폴링은 일괄 조회로 한다(`title of tabs of windows`, `URL of tabs of windows`처럼 Apple Event 몇 개로 전부). 탭마다 반복 호출하지 않는다.
-- 프로필은 AX 제목 접미사로 붙이고 창 ID별로 캐시한다(5.9절).
+- 프로필은 AX 제목 접미사로 붙이고 창 ID별로 캐시한다(5.6절).
 - 시크릿 창(`mode = incognito`)은 걸러낸다.
 
 구현 메모 (2026-12-08):
@@ -320,7 +237,7 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 
 ### Phase 2 — 창 정렬
 
-산출물: 정렬 엔진(5.7절), 좌표 변환 단위 테스트, 정렬 on/off와 "다시 끌어오기" 설정.
+산출물: 정렬 엔진(5.4절), 좌표 변환 단위 테스트, 정렬 on/off와 "다시 끌어오기" 설정.
 
 구현 메모 (2026-12-08):
 
@@ -357,7 +274,7 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 - 검색(2026-12-08 사용자 요청으로 패널에서 제거. 필터 로직은 Core에 남아 있다): 패널 맨 위 검색창. 공백으로 나눈 모든 단어가 제목이나 URL에 들어 있는 탭만 남기고(대소문자 무시), 접힌 프로필도 펼쳐 보여 준다. Enter는 첫 결과로 전환, Esc는 지우기. 검색창을 누를 때만 패널이 키 입력을 받고, 탭으로 전환하거나 Esc를 누르면 키 입력을 Chrome에 돌려준다.
 - 탭 닫기: 탭 줄에 마우스를 올리면 나오는 ✕ 버튼, 또는 우클릭 메뉴. Apple Event `close`를 창 ID·탭 ID로 지정해 보낸다.
 - 프로필 숨김: 프로필 이름 우클릭 → 숨기기. 숨긴 프로필의 창은 수집 직후 버려서 패널·정렬 어디에도 쓰이지 않는다. 메뉴바 아이콘의 "숨긴 프로필"에서 되돌린다. 식별자가 표시 이름이라 프로필 이름을 바꾸면 다시 보인다.
-- 닫힌 프로필 열기(5.8절)와 패널 폭 조절은 앞 단계에서 이미 들어갔다.
+- 닫힌 프로필 열기(5.5절)와 패널 폭 조절은 앞 단계에서 이미 들어갔다.
 - 로그인 시 실행: 메뉴바 아이콘의 토글(`SMAppService.mainApp`).
 - 프로필 구분(2026-12-08 추가):
   - 이름: Chrome 표기가 `<계정 이름> (<프로필 이름>)`이면 괄호 안의 이름만 보여 준다. 줄인 이름이 서로 겹치면 줄이지 않는다. 프로필 이름 우클릭 → "이름 바꾸기…"로 별칭을 붙일 수 있다(40자까지).
@@ -380,28 +297,6 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 - [ ] 검색창 입력·Enter·Esc와 키 입력 반환이 설치된 앱에서 동작한다. (화면 표시만 확인)
 - [ ] ✕ 버튼, 우클릭 메뉴, 프로필 숨김·되돌리기, 로그인 시 실행이 설치된 앱에서 동작한다. (직접 눌러 보지 못함)
 
-### Phase 4 (선택) — 확장 경로
-
-개인 프로필(`Default`, `Profile 1`)에만 해당한다. Phase 1 이후에도 백그라운드 탭 반영 지연(최대 3초)이 불편할 때 진행한다. 진행하지 않으면 5.2~5.4절과 소켓 관련 보안 통제는 구현하지 않는다.
-
-산출물: `extension/`, `chromeprotab-host`, `ExtensionTabSource`, `scripts/install-host.sh`, 프로토콜 코덱 단위 테스트.
-
-순서: ⓪ `extension-check/`로 프로필별 사용 가능 여부 확인(아래) → ① `Default`에 설치해 8절의 Phase 4 항목 검증 → ② 프로토콜·소켓·피어 검증 구현 → ③ `Profile 1` 설치.
-
-검사용 확장(`extension-check/`): 본 확장과 같은 `key`·같은 권한을 쓰는 더미다. 로드하면 검사 페이지가 열려 확장 로드·서비스 워커·`tabs`·`windows`·gaia id·`storage`·네이티브 메시징 왕복을 확인하고 "사용 가능/불가"를 표시한다. 탭 제목·URL은 표시하지 않는다.
-
-1. `scripts/check-host/install.sh` 실행(검사용 호스트 매니페스트 설치, 한 번만).
-2. 확인할 프로필의 창에서 `chrome://extensions` → 개발자 모드 켜기 → "압축해제된 확장 프로그램을 로드합니다" → `extension-check` 폴더 선택.
-3. 검사 페이지의 판정을 확인한다.
-4. 확인이 끝나면 확장을 제거하고 `scripts/check-host/install.sh --uninstall`을 실행한다. 본 확장과 ID가 같아서 한 프로필에 둘을 함께 둘 수 없다.
-
-통과 기준:
-
-- [ ] 탭 이벤트 후 패널 반영이 200ms 이하다.
-- [ ] 앱 재시작, Chrome 재시작, 확장 재로드, 맥 잠자기 후 복귀 각각에서 30초 안에 목록이 복구된다.
-- [ ] 다른 실행 파일로 소켓에 붙으면 거부된다.
-- [ ] 한 프로필의 창이 두 경로에서 중복 표시되지 않는다.
-
 ## 8. 검증 항목
 
 확인 완료:
@@ -409,22 +304,17 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 | 항목 | 결과 |
 |---|---|
 | 프로필 여러 개의 창이 동시에 떠 있을 때 AX 제목으로 구분되는가 | **된다.** 2026-12-08 세 프로필의 창 3개가 각각 한 프로필로 확정됐고 AppleScript 창과도 1:1로 대응됐다(창이 다른 Space에 있는 상태에서 확인) |
-| `Profile 2`(회사)에 압축해제 확장을 로드할 수 있는가 | **불가.** 2026-12-08 `extension-check` 로드 시 "Extension installation is blocked by policy." 정책을 우회하지 않고 AppleScript/AX 경로를 쓴다 |
+| `Profile 2`(회사)에 압축해제 확장을 로드할 수 있는가 | **불가.** 2026-12-08 검사용 확장 로드 시 "Extension installation is blocked by policy." 정책을 우회하지 않고 AppleScript/AX 경로를 쓴다 |
 
 남은 항목:
 
 | # | 항목 | 단계 | 방법 | 틀렸을 때 |
 |---|---|---|---|---|
 | 1 | 제목·프레임·URL이 모두 같은 창이 둘일 때 AppleScript `index`와 AX 쪽 앞뒤 순서로 맞출 수 있는가 | 0 | 같은 프레임에 새 탭 창 2개를 띄우고 프로브 실행 | 그 창들만 "프로필 미상"으로 두고 제목이 달라질 때 확정 |
-| 2 | 계정 이름이 겹치는 프로필이 생겨도 표시 이름 규칙이 5.5절 계산과 같은가 | 0 | 프로브의 `profile` 결과가 창마다 1개인지 확인 | 후보 집합을 넓히고 미확정 창은 "프로필 미상" |
+| 2 | 계정 이름이 겹치는 프로필이 생겨도 표시 이름 규칙이 5.2절 계산과 같은가 | 0 | 프로브의 `profile` 결과가 창마다 1개인지 확인 | 후보 집합을 넓히고 미확정 창은 "프로필 미상" |
 | 3 | `set active tab index` + `set index of window` + `activate`가 다른 Space·최소화 창에서도 창을 올리는가 | 0 | 수동 재현 | AX `AXRaise`·`AXMinimized` 해제를 보강 |
 | 4 | `AXObserver`가 창 생성·포커스 창 변경·크기 변경 알림도 주는가(제목 변경·이동은 확인 완료) | 1~2 | 새 창을 열고 닫으며 `--watch` 확장 | 해당 변화만 3초 폴링에 맡긴다 |
 | 6 | 같은 프레임·같은 제목(새 탭 2개 등)의 창에서 캐시가 대응을 유지하는가 | 2 | 수동 재현 | `AXDocument`(URL)와 창 순서로 보강 |
-| 7 | AppleScript의 창·탭 ID가 확장의 `windowId`·`tabId`와 같은가 | 4 | 검사 페이지 값과 프로브 출력 비교 | 프로필 단위로만 경로를 나누고 ID를 교차 사용하지 않는다 |
-| 8 | 사용자 단위 호스트 매니페스트가 개인 프로필 2개에서 인식되는가 | 4 | 검사 페이지 | 사실상 확실(기존 타사 호스트가 그렇게 동작) |
-| 9 | `getProfileUserInfo({accountStatus:'ANY'})`가 `Profile 1`에서 gaia id를 주는가 | 4 | 검사 페이지 | 5.5절 2·3순위(저장값·수동 지정) |
-| 10 | 포트가 열려 있는 동안 서비스 워커가 몇 시간 유지되는가 | 4 | 반나절 방치 후 릴레이 PID 확인 | 알람 주기 재연결(이미 설계에 포함) |
-| 11 | 프로필의 마지막 창을 닫으면 포트·릴레이가 끝나는가 | 4 | 창 닫고 릴레이 프로세스 확인 | 창이 0개면 "창 없음 — 열기"로 표시 |
 
 ## 9. 리스크
 
@@ -432,12 +322,10 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 |---|---|---|
 | Chrome 업데이트로 AX 제목 형식 변경 | 중 | 프로필 구분이 깨진다. 접미사 매칭을 한 함수에 격리하고 실패 시 "프로필 미상"으로 표시해 목록·전환은 계속 쓸 수 있게 한다 |
 | 비공개 AX API(`_AXUIElementGetWindow`, `_AXUIElementCreateWithRemoteToken`)가 macOS 업데이트로 사라짐 | 낮음~중 | 두 호출을 한 파일에 격리하고 `dlsym` 실패 시 공개 API만으로 동작(현재 Space의 창만 프로필 확정) |
-| Chrome이 AppleScript 지원을 축소 | 낮음 | 개인 프로필은 확장 경로(Phase 4)로 옮길 수 있다. 회사 프로필은 대안이 없다 |
-| 프로필 표시 이름 중복·변경 | 낮음 | `Local State` 변경 감시로 이름 목록을 갱신하고, 중복이면 경고 표시 |
-| 개발자 모드 확장에 대한 Chrome의 제한 강화 | 낮음~중 | 확장이 두 파일뿐이라 조직 내부 게시 등으로 옮기기 쉽다 |
+| Chrome이 AppleScript 지원을 축소 | 낮음 | 대안이 없다. 앱의 핵심 경로가 막힌다 |
+| 프로필 표시 이름 중복·변경 | 낮음 | 프로필 메뉴를 30초마다 다시 읽어 이름 목록을 갱신한다. 이름이 같은 프로필은 구분할 수 없다 |
 | 창을 겹쳐 두는 UX가 Mission Control·`Cmd+\``에서 어색함 | 중 | 정렬은 설정으로 끌 수 있게 한다. Phase 2 후 실제 사용감으로 판단 |
-| 패널 표시·숨김이 앱 전환 때 깜빡임 | 낮음 | 숨김 150ms 지연(5.1절) |
-| 서비스 워커가 예상보다 자주 종료됨 | 낮음 | 최상위 리스너 + 알람 재연결 + 연결 시 전체 스냅샷이라 상태 손실 없음 |
+| 패널 표시·숨김이 앱 전환 때 깜빡임 | 낮음 | Chrome 비활성화 신호로 바로 숨기고, 다른 화면의 앱이 앞일 때는 유지한다(5.1절) |
 
 ## 10. 결정 사항 (2026-12-08 확정)
 
@@ -445,44 +333,29 @@ AppleScript/AX 경로는 프로필에 아무것도 설치하지 않고 macOS 권
 |---|---|---|
 | 1 | 패널 표시 범위 | Chrome이 맨 앞 앱일 때만 표시한다(5.1절) |
 | 2 | 대상 디스플레이 | Chrome 창이 있는 외장 디스플레이의 왼쪽 가장자리. 다른 디스플레이의 창은 건드리지 않는다 |
-| 3 | 전체화면 | 쓰지 않는다. Phase 2는 5.7절대로 진행하고, 전체화면 창이 생기면 건드리지 않는 방어 처리만 둔다 |
+| 3 | 전체화면 | 쓰지 않는다. Phase 2는 5.4절대로 진행하고, 전체화면 창이 생기면 건드리지 않는 방어 처리만 둔다 |
 | 4 | 회사 프로필 | 확장 설치가 정책으로 차단됨을 확인했다. AppleScript/AX 경로로 표시한다 |
-| 5 | 경로 우선순위 | AppleScript/AX 경로를 주 경로로 먼저 완성하고, 확장 경로는 개인 프로필용 선택 단계(Phase 4)로 미룬다 |
+| 5 | 경로 | AppleScript/AX 경로만 쓴다. 확장 프로그램 경로(개인 프로필용 선택 단계로 두었던 Phase 4)는 하지 않는다(2026-12-09) |
 
-확장을 못 까는 프로필도 쓸 수 있다. AppleScript는 프로필과 무관하게 Chrome의 모든 창·탭을 읽으므로 목록 표시·탭 전환·창 정렬이 모두 된다. 차이는 다음과 같다.
-
-| | 확장 경로 | AppleScript/AX 경로 |
-|---|---|---|
-| 갱신 | 이벤트 즉시(200ms 이내) | 활성 탭·창 변화는 즉시, 백그라운드 탭은 3초 이내 |
-| 권한 | 없음 | 자동화 + 손쉬운 사용(앱에 계속 부여) |
-| 프로필 식별 | gaia id | 창 제목의 프로필 표시 이름 |
-| 사용자가 옮긴 창 감지 | 즉시 | 다음 폴링 때 |
-| 탭 닫기 | 가능 | 가능(AppleScript `close`) |
-
-이름 확인: 프로젝트명은 `ChromeProTab`인데 폴더는 `ChromeProTap`이다. 식별자(번들 ID `local.chromeprotab`, 호스트 이름 `local.chromeprotab.host`)는 `ChromeProTab`으로 통일한다.
+이름 확인: 프로젝트명은 `ChromeProTab`인데 폴더는 `ChromeProTap`이다. 식별자(번들 ID `local.chromeprotab`)는 `ChromeProTab`으로 통일한다.
 
 ## 11. 디렉터리와 빌드
 
 ```
 Package.swift
 Sources/
-  ChromeProTabCore/    순수 로직 (모델, Local State 해석, 창–프로필 대응, 패널 행 구성)
-  ChromeProTab/        앱 (패널, TabSource, Apple Event·AX 수집)
-  chromeprotab-host/   릴레이 (Phase 4)
+  ChromeProTabCore/    순수 로직 (모델, 창–프로필 대응, 창 정렬 판단, 패널 행 구성, 파비콘 대상·아이콘 태그 해석)
+  ChromeProTab/        앱 (패널, Apple Event·AX 수집, 창 이벤트, 파비콘 받기)
 Tests/ChromeProTabCoreTests/
-extension/             manifest.json, sw.js
-extension-check/       검사용 더미 확장 (본 확장과 같은 key·권한)
 scripts/
   build-app.sh         swift build -c release → .app 번들 조립 → codesign (--install 로 설치·실행)
   test.sh              Xcode 없이 Swift Testing 실행 (`swift test` 단독으로는 모듈을 못 찾는다)
-  install-host.sh      호스트 매니페스트 설치/제거
-  check-host/          검사용 호스트(host.py)와 설치 스크립트
   probe/               가정 검증 스크립트
 docs/PLAN.md
 ```
 
-- 설치 위치: `~/Applications/ChromeProTab.app`, 릴레이는 번들 안 `Contents/MacOS/chromeprotab-host`. 호스트 매니페스트의 `path`가 이 절대 경로를 가리킨다.
-- 제거: `install-host.sh --uninstall`이 매니페스트를 지우고, 앱 번들과 `~/Library/Application Support/ChromeProTab/`을 삭제하면 흔적이 남지 않는다.
+- 설치 위치: `~/Applications/ChromeProTab.app`.
+- 제거: 앱 번들을 지우고 `defaults delete local.chromeprotab`, `tccutil reset All local.chromeprotab`을 실행하면 흔적이 남지 않는다.
 
 ## 12. 구조를 택한 이유 (다시 검토하지 않을 것)
 
@@ -490,7 +363,7 @@ docs/PLAN.md
 |---|---|
 | Chrome 창 하나는 프로필 하나에 묶인다 | 한 창에 여러 프로필 탭을 섞을 수 없다 |
 | macOS는 다른 앱의 창을 내 창 안에 끼워 넣지 못한다 | 패널 + 창 위치 맞추기로 흉내 낸다 |
-| 확장은 설치된 프로필의 탭만 볼 수 있다 | 프로필마다 확장을 설치하고 맥 앱이 모은다 |
+| 확장 프로그램은 설치된 프로필의 탭만 볼 수 있고, 회사 관리 프로필은 설치가 막혀 있다 | 확장 프로그램을 쓰지 않는다 |
 | Chrome 136부터 기본 데이터 디렉터리에서는 `--remote-debugging-port`가 무시된다 | CDP로 실사용 프로필을 제어하지 않는다 |
 | 자체 브라우저(Electron, WKWebView)는 기존 프로필의 로그인·확장·동기화를 못 쓴다 | 쓰지 않는다 |
 
@@ -500,15 +373,11 @@ docs/PLAN.md
 - 로그인 상태를 유지한 채 탭을 다른 프로필로 옮기는 것
 - Chrome 이외의 브라우저, Chrome Beta/Canary
 - 배포, 공증, 자동 업데이트
-- 시크릿 창·게스트 프로필 표시
+- 시크릿 창의 탭 제목·주소 표시(개수만 표시한다), 게스트 프로필 표시
+- 확장 프로그램·네이티브 메시징 경로
 
 ## 14. 참고 자료
 
-- 네이티브 메시징: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
-- 서비스 워커 수명: https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle
-- `chrome.windows`: https://developer.chrome.com/docs/extensions/reference/api/windows
-- `chrome.identity`: https://developer.chrome.com/docs/extensions/reference/api/identity
-- manifest `key`: https://developer.chrome.com/docs/extensions/reference/manifest/key
 - 원격 디버깅 스위치 변경(Chrome 136): https://developer.chrome.com/blog/remote-debugging-port
 - Profilissimo: https://github.com/lectops/profilissimo
 - Tab Switcher: https://github.com/nechemyaspitz/tab-switcher

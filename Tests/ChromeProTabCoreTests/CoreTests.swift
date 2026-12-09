@@ -15,42 +15,6 @@ private let profiles = [
     ChromeProfile(id: "Profile 2", name: "회사", expectedDisplayNames: ["김민수 책임 (회사)"]),
 ]
 
-@Suite struct LocalStateTests {
-    @Test func sameNamesCollapseToOne() {
-        #expect(LocalState.expectedDisplayNames(localName: "민수", gaiaNames: ["민수", "김민수"], usesDefaultName: false) == ["민수", "김민수 (민수)"])
-    }
-
-    @Test func differentNamesUseParentheses() {
-        #expect(LocalState.expectedDisplayNames(localName: "개인", gaiaNames: ["민수"], usesDefaultName: false) == ["민수 (개인)"])
-    }
-
-    @Test func defaultNameShowsAccountNameOnly() {
-        #expect(LocalState.expectedDisplayNames(localName: "사용자 1", gaiaNames: ["민수"], usesDefaultName: true) == ["민수"])
-    }
-
-    @Test func noAccountUsesLocalName() {
-        #expect(LocalState.expectedDisplayNames(localName: "게스트용", gaiaNames: ["", ""], usesDefaultName: false) == ["게스트용"])
-    }
-
-    @Test func parsesAndSortsProfiles() {
-        let json = """
-        {"profile":{"info_cache":{
-          "Profile 10":{"name":"열"},
-          "Profile 2":{"name":"회사","gaia_given_name":"김민수 책임","is_using_default_name":false},
-          "Default":{"name":"민수","gaia_given_name":"민수","gaia_name":"김민수","is_using_default_name":0}
-        }}}
-        """
-        let parsed = LocalState.profiles(from: Data(json.utf8))
-        #expect(parsed.map(\.id) == ["Default", "Profile 2", "Profile 10"])
-        #expect(parsed[1].expectedDisplayNames == ["김민수 책임 (회사)"])
-        #expect(parsed[2].expectedDisplayNames == ["열"])
-    }
-
-    @Test func malformedJSONGivesNoProfiles() {
-        #expect(LocalState.profiles(from: Data("not json".utf8)).isEmpty)
-    }
-}
-
 @Suite struct AXTitleTests {
     @Test func splitsAtLastMarker() {
         let parts = AXTitle.split("A - Chrome - B - Chrome - 민수 (개인)")
