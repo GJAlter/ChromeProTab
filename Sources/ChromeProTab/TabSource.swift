@@ -25,6 +25,7 @@ protocol TabSource: AnyObject {
     func openProfile(_ id: String)
     func raiseWindow(_ id: String)
     func closeTab(tabID: String, windowID: String)
+    func moveTab(url: URL, tabID: String, windowID: String, to profileID: String, keepOriginal: Bool, switchToExisting: Bool, completion: ((LinkOutcome) -> Void)?)
     func snapNewWindows(context: AlignmentEngine.Context, known: Set<String>)
     func setHiddenProfiles(_ ids: Set<String>) // 숨긴 프로필의 창은 수집 직후 버린다
     /// 반환한 번호 이상의 frameSerial 을 가진 스냅샷부터 이 이동이 반영돼 있다.
@@ -271,6 +272,14 @@ enum LinkOutcome: Equatable {
     case openedProfile(windowID: String)
     case asked
     case passedThrough(String) // 이유. 주소는 담지 않는다.
+    case failed(String) // 탭 옮기기에서 열지 못함. Chrome 에 넘기지 않는다.
+
+    var opened: Bool {
+        switch self {
+        case .switchedToExistingTab, .newTab, .openedProfile: return true
+        case .asked, .passedThrough, .failed: return false
+        }
+    }
 }
 
 extension AppleEventTabSource {
@@ -301,11 +310,11 @@ extension AppleEventTabSource {
         switch decide(snapshot, front) {
         case .passThrough: return passThrough(url, "규칙·기본 프로필 없음")
         case .ask: return .asked
-        case .profile(let id): return open(url, inProfile: id, mapping: mapping, switchToExisting: switchToExisting)
+        case .profile(let id): return open(url, inProfile: id, mapping: mapping, switchToExisting: switchToExisting) { self.passThrough(url, $0) }
         }
     }
 
-    private func open(_ url: URL, inProfile id: String, mapping: [String: String], switchToExisting: Bool) -> LinkOutcome {
+    private func open(_ url: URL, inProfile id: String, mapping: [String: String], switchToExisting: Bool, onFailure: (String) -> LinkOutcome) -> LinkOutcome {
         let address = url.absoluteString
         let windows = allWindows.filter { mapping[$0.id] == id }.sorted { ($0.minimized ? 1 : 0, $0.zIndex) < ($1.minimized ? 1 : 0, $1.zIndex) }
         do {
@@ -313,32 +322,63 @@ extension AppleEventTabSource {
                 for window in windows {
                     if let tab = window.tabs.first(where: { LinkRules.normalized($0.url) == wanted }) {
                         try events.activate(tabID: tab.id, windowID: window.id)
-                        try events.bringToFront()
+                        bringForward(windowID: nil)
                         return .switchedToExistingTab
                     }
                 }
             }
             if let window = windows.first {
                 let tabID = try events.makeTab(url: address, windowID: window.id)
-                try events.raise(windowID: window.id)
-                try events.bringToFront()
+                bringForward(windowID: window.id)
                 return .newTab(windowID: window.id, tabID: tabID)
             }
             // 프로필이 닫혀 있다. 프로필 메뉴로 창을 띄우고, 누르기 전에 없던 창의 빈 탭에 주소를 넣는다.
             let before = Set(try events.fetchWindows().map(\.id))
-            guard ChromeProfilesMenu.open(name: id) else { return passThrough(url, "프로필 메뉴를 누르지 못함") }
+            guard ChromeProfilesMenu.open(name: id) else { return onFailure("프로필 메뉴를 누르지 못함") }
             let deadline = Date().addingTimeInterval(6)
             while Date() < deadline {
                 Thread.sleep(forTimeInterval: 0.15)
                 guard let created = try? events.fetchWindows().first(where: { !before.contains($0.id) }) else { continue }
                 try events.setActiveTabURL(address, windowID: created.id)
-                try events.raise(windowID: created.id)
-                try events.bringToFront()
+                bringForward(windowID: created.id)
                 return .openedProfile(windowID: created.id)
             }
-            return passThrough(url, "프로필 창이 뜨지 않음")
+            return onFailure("프로필 창이 뜨지 않음")
         } catch {
-            return passThrough(url, "Chrome 명령 실패")
+            return onFailure("Chrome 명령 실패: \(error)")
+        }
+    }
+
+    /// 창을 앞으로 가져오는 것은 보기 위한 것이라, 실패해도 열기 자체는 성공으로 본다(다시 시도하면 탭이 두 번 생긴다).
+    private func bringForward(windowID: String?) {
+        if let windowID, (try? events.raise(windowID: windowID)) == nil { Trace.log("raise failed") }
+        if (try? events.bringToFront()) == nil { Trace.log("bringToFront failed") }
+    }
+
+    /// 탭을 다른 프로필로 옮긴다. 대상 프로필에서 열린 것을 확인한 뒤에만 원래 탭을 닫는다.
+    /// 실패해도 Chrome 에 그대로 넘기지 않는다(엉뚱한 프로필에 열리므로).
+    func moveTab(url: URL, tabID: String, windowID: String, to profileID: String, keepOriginal: Bool, switchToExisting: Bool, completion: ((LinkOutcome) -> Void)? = nil) {
+        queue.async {
+            let snapshot = self.collect()
+            var outcome: LinkOutcome
+            if snapshot.status != .ok || !snapshot.accessibilityTrusted || !snapshot.profiles.contains(where: { $0.id == profileID }) {
+                outcome = .failed("대상 프로필을 알 수 없음")
+            } else {
+                outcome = self.open(url, inProfile: profileID, mapping: snapshot.profileIDByWindow, switchToExisting: switchToExisting) { .failed($0) }
+            }
+            if outcome.opened && !keepOriginal {
+                do {
+                    try self.events.closeTab(tabID: tabID, windowID: windowID)
+                } catch {
+                    Trace.log("move: original tab not closed")
+                }
+            }
+            Trace.log("move: \(outcome) keepOriginal=\(keepOriginal)")
+            let after = self.collect()
+            DispatchQueue.main.async {
+                self.onUpdate?(after)
+                completion?(outcome)
+            }
         }
     }
 

@@ -130,7 +130,16 @@ final class FirstMouseButton: NSButton {
 }
 
 final class PanelRowView: NSTableRowView {
+    /// 끄는 동안 놓을 프로필 구역을 한 덩어리로 보이게 하려고, 구역 안에서의 위치에 따라 모서리를 다르게 그린다.
+    enum DropBand { case single, top, middle, bottom }
+
     var hoverable = false
+    var dropHighlight: (color: NSColor, band: DropBand)? {
+        didSet { needsDisplay = true }
+    }
+    var isDragSource = false {
+        didSet { alphaValue = isDragSource ? 0.35 : 1 }
+    }
     private var hovered = false {
         didSet {
             guard hovered != oldValue else { return }
@@ -163,12 +172,38 @@ final class PanelRowView: NSTableRowView {
     override func prepareForReuse() {
         super.prepareForReuse()
         hovered = false
+        dropHighlight = nil
+        isDragSource = false
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
+        if let highlight = dropHighlight {
+            drawDropHighlight(color: highlight.color, band: highlight.band)
+            return
+        }
         guard hoverable, hovered else { return }
         NSColor.labelColor.withAlphaComponent(0.08).setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 5, yRadius: 5).fill()
+    }
+
+    private func drawDropHighlight(color: NSColor, band: DropBand) {
+        let radius: CGFloat = 7
+        let inset = bounds.insetBy(dx: 6, dy: 0)
+        // 표의 행은 위쪽 원점이다. 이어지는 쪽은 둥근 모서리를 행 밖으로 밀어내 잘리게 한다.
+        let rect: NSRect
+        switch band {
+        case .single: rect = inset.insetBy(dx: 0, dy: 1)
+        case .top: rect = NSRect(x: inset.minX, y: inset.minY + 1, width: inset.width, height: inset.height - 1 + radius)
+        case .middle: rect = NSRect(x: inset.minX, y: inset.minY - radius, width: inset.width, height: inset.height + radius * 2)
+        case .bottom: rect = NSRect(x: inset.minX, y: inset.minY - radius, width: inset.width, height: inset.height - 1 + radius)
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: bounds).addClip()
+        color.withAlphaComponent(0.18).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        color.withAlphaComponent(0.9).setFill()
+        NSRect(x: inset.minX, y: max(rect.minY, bounds.minY), width: 3, height: min(rect.maxY, bounds.maxY) - max(rect.minY, bounds.minY)).fill() // 왼쪽 강조 막대
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 
@@ -185,6 +220,7 @@ final class PanelCellView: NSTableCellView {
     private var leading: NSLayoutConstraint!
     private var labelTrailing: NSLayoutConstraint!
     private var closable = false
+    private var baseTrailing = "" // 놓기 안내를 지운 뒤 되돌릴 원래 글자
     var onClose: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
@@ -256,6 +292,19 @@ final class PanelCellView: NSTableCellView {
 
     @objc private func closeClicked() { onClose?() }
 
+    /// 끄는 동안 놓을 프로필 이름 줄의 오른쪽 글자를 "여기로 이동/복사" 로 바꾼다. nil 이면 원래대로.
+    func setDropHint(_ text: String?) {
+        if let text {
+            trailing.stringValue = text
+            trailing.textColor = .labelColor
+            trailing.font = .systemFont(ofSize: 11, weight: .semibold)
+        } else {
+            trailing.stringValue = baseTrailing
+            trailing.textColor = .secondaryLabelColor
+            trailing.font = .systemFont(ofSize: 11)
+        }
+    }
+
     func configure(_ row: PanelRow, icon: NSImage? = nil, tint: NSColor? = nil) {
         dot.isHidden = true
         bar.isHidden = true
@@ -319,5 +368,8 @@ final class PanelCellView: NSTableCellView {
                 highlight.setGradient(from: NSColor.labelColor.withAlphaComponent(0.07), to: nil)
             }
         }
+        baseTrailing = trailing.stringValue
+        trailing.textColor = .secondaryLabelColor
+        trailing.font = .systemFont(ofSize: 11)
     }
 }

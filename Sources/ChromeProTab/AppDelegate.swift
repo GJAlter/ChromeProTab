@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = PanelController(source: source)
         settingsWindow = SettingsWindowController(store: linkStore)
+        controller.switchToExistingTab = { [weak self] in self?.linkStore.settings.switchToExistingTab ?? true }
         linkOpener = LinkOpener(source: source, store: linkStore) { [weak self] ids in self?.controller.profileStyles(for: ids) ?? [] }
         controller.onProfiles = { [weak self] ids in
             guard let self else { return }

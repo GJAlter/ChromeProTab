@@ -25,6 +25,18 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private var urlByTab: [String: String] = [:]
     private var rowURLs: [String] = []
     private var rowKeys: [String] = []
+    private var draggedTab: (tabID: String, windowID: String, url: URL, profileKey: String)?
+    private var rebuildPendingAfterDrag = false
+    private var dragSourceRow: Int?
+    private var dropPreview: DropPreview?
+    private var dragWatchTimer: Timer?
+
+    private struct DropPreview: Equatable {
+        let range: ClosedRange<Int>
+        let profileID: String
+        let copy: Bool
+    }
+    var switchToExistingTab: () -> Bool = { true } // 링크 열기 설정과 같은 값을 쓴다
     private var aliases: [String: String]
     private var colorIndexes: [String: Int]
     private var displayNames: [String: String] = [:]
@@ -129,6 +141,10 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         tableView.delegate = self
         tableView.target = self
         tableView.action = #selector(rowClicked)
+        tableView.registerForDraggedTypes([.chromeProTabTab])
+        tableView.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
+        tableView.setDraggingSourceOperationMask([], forLocal: false) // 패널 밖으로는 끌어내지 않는다
+        tableView.draggingDestinationFeedbackStyle = .none // 기본 표시 대신 놓을 프로필 구역을 직접 강조한다
         let contextMenu = NSMenu()
         contextMenu.delegate = self
         tableView.menu = contextMenu
@@ -218,6 +234,11 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func rebuildRows() {
+        // 끄는 동안 목록이 바뀌면 커서 아래의 프로필 구역이 밀려 엉뚱한 프로필에 놓일 수 있어, 끝날 때까지 미룬다.
+        guard draggedTab == nil else {
+            rebuildPendingAfterDrag = true
+            return
+        }
         var built: [PanelRow] = []
         switch snapshot.status {
         case .ok: break
@@ -244,6 +265,10 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func faviconLoaded(origin: String) {
+        guard draggedTab == nil else {
+            rebuildPendingAfterDrag = true
+            return
+        }
         let indexes = IndexSet(rowURLs.indices.filter { favicons.origin(forPageURL: rowURLs[$0]) == origin })
         if !indexes.isEmpty { tableView.reloadData(forRowIndexes: indexes, columnIndexes: IndexSet(integer: 0)) }
     }
@@ -398,6 +423,97 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    // MARK: - 탭을 다른 프로필로 끌어 옮기기
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard rows.indices.contains(row), case .tab(let windowID, let tabID, _, _, _, _) = rows[row], PanelDrop.isMovable(url: rowURLs[row]), let url = URL(string: rowURLs[row]) else { return nil }
+        draggedTab = (tabID, windowID, url, rowKeys[row])
+        dragSourceRow = row
+        (tableView.rowView(atRow: row, makeIfNecessary: false) as? PanelRowView)?.isDragSource = true
+        startDragWatch()
+        let item = NSPasteboardItem()
+        item.setString(tabID, forType: .chromeProTabTab)
+        return item
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        draggedTab = nil
+        showDropPreview(nil)
+        dragWatchTimer?.invalidate()
+        dragWatchTimer = nil
+        if let row = dragSourceRow { (tableView.rowView(atRow: row, makeIfNecessary: false) as? PanelRowView)?.isDragSource = false }
+        dragSourceRow = nil
+        if rebuildPendingAfterDrag {
+            rebuildPendingAfterDrag = false
+            rows = [] // 아이콘만 바뀐 경우도 다시 그리도록
+            rebuildRows()
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        guard let dragged = draggedTab, let target = PanelDrop.target(rows: rows, proposedRow: row, above: dropOperation == .above, sourceProfileID: dragged.profileKey),
+              let range = PanelDrop.sectionRange(rows: rows, headerRow: target.headerRow) else {
+            showDropPreview(nil)
+            return []
+        }
+        tableView.setDropRow(target.headerRow, dropOperation: .on)
+        let copy = info.draggingSourceOperationMask == .copy // ⌥ 를 누르면 복사
+        showDropPreview(DropPreview(range: range, profileID: target.profileID, copy: copy))
+        return copy ? .copy : .move
+    }
+
+    /// 놓을 프로필 구역을 그 프로필 색으로 칠하고, 이름 줄 오른쪽에 "여기로 이동/복사" 를 띄운다.
+    private func showDropPreview(_ preview: DropPreview?) {
+        guard preview != dropPreview else { return }
+        if let old = dropPreview {
+            for row in old.range where row < tableView.numberOfRows {
+                (tableView.rowView(atRow: row, makeIfNecessary: false) as? PanelRowView)?.dropHighlight = nil
+            }
+            if old.range.lowerBound < tableView.numberOfRows {
+                (tableView.view(atColumn: 0, row: old.range.lowerBound, makeIfNecessary: false) as? PanelCellView)?.setDropHint(nil)
+            }
+        }
+        dropPreview = preview
+        guard let preview else { return }
+        let tint = color(forKey: preview.profileID)
+        for row in preview.range where row < tableView.numberOfRows {
+            let band: PanelRowView.DropBand
+            if preview.range.count == 1 {
+                band = .single
+            } else if row == preview.range.lowerBound {
+                band = .top
+            } else if row == preview.range.upperBound {
+                band = .bottom
+            } else {
+                band = .middle
+            }
+            (tableView.rowView(atRow: row, makeIfNecessary: false) as? PanelRowView)?.dropHighlight = (tint, band)
+        }
+        (tableView.view(atColumn: 0, row: preview.range.lowerBound, makeIfNecessary: false) as? PanelCellView)?.setDropHint(preview.copy ? "여기로 복사" : "여기로 이동")
+    }
+
+    /// 표의 위임 메서드는 커서가 패널 밖으로 나간 것을 알려 주지 않으므로, 끄는 동안 커서 위치를 보고 미리보기를 지운다.
+    private func startDragWatch() {
+        dragWatchTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self, self.dropPreview != nil, let window = self.tableView.window else { return }
+            let point = self.tableView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if !self.tableView.visibleRect.contains(point) { self.showDropPreview(nil) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dragWatchTimer = timer
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let dragged = draggedTab, let target = PanelDrop.target(rows: rows, proposedRow: row, above: dropOperation == .above, sourceProfileID: dragged.profileKey) else { return false }
+        let keepOriginal = info.draggingSourceOperationMask == .copy
+        source.moveTab(url: dragged.url, tabID: dragged.tabID, windowID: dragged.windowID, to: target.profileID, keepOriginal: keepOriginal, switchToExisting: switchToExistingTab()) { outcome in
+            if !outcome.opened { NSSound.beep() } // 열지 못했으면 원래 탭은 그대로 둔다
+        }
+        draggedTab = nil
+        return true
+    }
 
     @objc private func rowClicked() {
         let index = tableView.clickedRow
@@ -604,6 +720,10 @@ extension PanelController {
         image.resizingMode = .stretch
         return image
     }
+}
+
+extension NSPasteboard.PasteboardType {
+    static let chromeProTabTab = NSPasteboard.PasteboardType("local.chromeprotab.tab")
 }
 
 enum ProfilePalette {

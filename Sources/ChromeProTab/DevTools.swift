@@ -105,6 +105,34 @@ enum DevTools {
         while !finished && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     }
 
+    /// --move-test [--copy]: 한 프로필 창에 example.com 탭을 만들어 다른 프로필로 옮기고, 결과를 확인한 뒤 만든 탭을 모두 닫는다.
+    static func moveTest(copy: Bool) {
+        let events = ChromeEvents()
+        let source = AppleEventTabSource()
+        let snapshot = source.collect()
+        let mapping = snapshot.profileIDByWindow
+        let windows = snapshot.windows.filter { !$0.minimized && mapping[$0.id] != nil }
+        guard let from = windows.max(by: { $0.zIndex < $1.zIndex }), let fromProfile = mapping[from.id],
+              let to = windows.first(where: { mapping[$0.id] != fromProfile }), let toProfile = mapping[to.id] else { return print("프로필이 다른 창 두 개가 필요함") }
+        let address = "https://example.com/?chromeprotab-move-test"
+        guard let made = try? events.makeTab(url: address, windowID: from.id), let url = URL(string: address) else { return print("시험 탭을 만들지 못함") }
+        print("시험 탭 생성: 창 \(from.id)(\(fromProfile == toProfile ? "?" : "출발 프로필")) → 대상 프로필 창 \(to.id), 복사=\(copy)")
+        var finished = false
+        source.moveTab(url: url, tabID: made, windowID: from.id, to: toProfile, keepOriginal: copy, switchToExisting: true) { outcome in
+            let after = (try? events.fetchWindows()) ?? []
+            let originalExists = after.first { $0.id == from.id }?.tabs.contains { $0.id == made } ?? false
+            let targetTabs = after.filter { mapping[$0.id] == toProfile }.flatMap { w in w.tabs.filter { $0.url.contains("chromeprotab-move-test") }.map { (w.id, $0.id) } }
+            print("결과: \(outcome) / 원래 탭 남음=\(originalExists) / 대상 프로필에 열린 시험 탭 \(targetTabs.count)개")
+            for (windowID, tabID) in targetTabs { try? events.closeTab(tabID: tabID, windowID: windowID) }
+            if originalExists { try? events.closeTab(tabID: made, windowID: from.id) }
+            try? events.raise(windowID: from.id)
+            print("시험 탭 정리 완료")
+            finished = true
+        }
+        let deadline = Date().addingTimeInterval(20)
+        while !finished && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    }
+
     /// --make-tab-test: 맨 뒤 창에 example.com 탭을 만들어 활성 탭이 되는지 보고 닫는다.
     static func makeTabTest() {
         let events = ChromeEvents()

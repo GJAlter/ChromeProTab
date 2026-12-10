@@ -18,6 +18,10 @@ if let index = arguments.firstIndex(of: "--route"), arguments.indices.contains(i
     DevTools.route(arguments[index + 1], closeAfter: arguments.contains("--close"))
     exit(0)
 }
+if arguments.contains("--move-test") {
+    DevTools.moveTest(copy: arguments.contains("--copy"))
+    exit(0)
+}
 if arguments.contains("--make-tab-test") {
     DevTools.makeTabTest()
     exit(0)
