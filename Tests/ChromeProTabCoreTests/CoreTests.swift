@@ -150,6 +150,18 @@ private let profiles = [
         ])
     }
 
+    @Test func windowOrderDoesNotFollowFocus() {
+        let first = window("99", title: "먼저 연 창", zIndex: 2), second = window("100", title: "나중에 연 창", zIndex: 1)
+        func ids(_ windows: [ChromeWindow]) -> [String] {
+            PanelRows.build(windows: windows, profileIDByWindow: ["99": "Default", "100": "Default"], profiles: profiles, collapsed: []).compactMap { row in
+                if case .tab(let windowID, _, _, _, _, _) = row { return windowID }
+                return nil
+            }
+        }
+        #expect(ids([first, second]) == ["99", "100"])
+        #expect(ids([second, first]) == ["99", "100"])
+    }
+
     @Test func collapsedProfileHidesTabsAndUnknownGoesLast() {
         let windows = [window("1", title: "메일"), window("2", title: "미상")]
         let rows = PanelRows.build(windows: windows, profileIDByWindow: ["1": "Default"], profiles: profiles, collapsed: ["Default"])

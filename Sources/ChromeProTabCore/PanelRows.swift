@@ -24,6 +24,9 @@ public enum PanelRows {
         let frontWindowID = windows.filter { !$0.minimized }.min { $0.zIndex < $1.zIndex }?.id
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         let searching = !terms.isEmpty
+        // Chrome 은 맨 앞 창부터 돌려주므로 그대로 쓰면 포커스가 바뀔 때마다 순서가 뒤집힌다. 창 ID 는 열린 순서대로 커진다.
+        let windows = windows.sorted { openedEarlier($0.id, $1.id) }
+        let incognito = incognito.sorted { openedEarlier($0.id, $1.id) }
         var rows: [PanelRow] = []
 
         func matches(_ tab: ChromeTab) -> Bool {
@@ -55,6 +58,11 @@ public enum PanelRows {
         if searching && rows.isEmpty { rows.append(.notice(kind: .info, text: "일치하는 탭이 없습니다.")) }
         if !searching && !incognito.isEmpty { rows.append(.incognito(windowIDs: incognito.map(\.id), tabCount: incognito.reduce(0) { $0 + $1.tabCount })) }
         return rows
+    }
+
+    private static func openedEarlier(_ a: String, _ b: String) -> Bool {
+        if let x = Int(a), let y = Int(b) { return x < y }
+        return a < b
     }
 
     static func displayTitle(_ tab: ChromeTab) -> String {
