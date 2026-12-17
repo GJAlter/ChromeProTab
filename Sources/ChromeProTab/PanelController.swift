@@ -11,6 +11,9 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private static let alignKey = "alignWindows"
     private static let pullBackKey = "pullBackMovedWindows"
     private static let hiddenKey = "hiddenProfiles"
+    private static let miniWindowsKey = "miniWindows"
+    private static let miniWindowsPIDKey = "miniWindowsChromePID"
+    private static let reserveMiniKey = "reserveMiniWindowSpace"
     private static let aliasesKey = "profileAliases"
     private static let fillsHeightKey = "panelFillsHeight"
     private static let colorsKey = "profileColors"
@@ -28,6 +31,9 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private var draggedTab: (tabID: String, windowID: String, url: URL, profileKey: String)?
     private var rebuildPendingAfterDrag = false
     private var dragSourceRow: Int?
+    private var miniWindows: Set<String> = PanelController.savedMiniWindows() // 작은 창으로 분리해 정렬에서 뺀 창
+    private var makingMini = false // 떼어 내는 동안 새 창을 큰 창 자리로 맞추지 않는다
+    private var transientNotice: String?
     private var dropPreview: DropPreview?
     private var dragWatchTimer: Timer?
 
@@ -75,6 +81,15 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         set {
             UserDefaults.standard.set(newValue, forKey: Self.alignKey)
             engine.reset()
+            refresh()
+        }
+    }
+
+    /// 작은 창이 있는 동안 큰 창들을 좁혀 겹치지 않게 할지. 기본은 큰 창 크기를 유지하고 작은 창을 그 위에 겹쳐 놓는다.
+    var reservesMiniSpace: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.reserveMiniKey) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.reserveMiniKey)
             refresh()
         }
     }
@@ -202,8 +217,8 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     /// 새 창이 생겼다는 알림을 받자마자 부른다.
     func snapNewWindows() {
-        guard alignmentEnabled, panel.isVisible, let lastContext, NSEvent.pressedMouseButtons == 0 else { return }
-        source.snapNewWindows(context: lastContext, known: Set(engine.states.keys))
+        guard alignmentEnabled, !makingMini, panel.isVisible, let lastContext, NSEvent.pressedMouseButtons == 0 else { return }
+        source.snapNewWindows(context: lastContext, known: Set(engine.states.keys).union(miniWindows))
     }
 
     func realignDetached() {
@@ -216,6 +231,7 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private func apply(_ new: SourceSnapshot) {
         snapshot = new
         if !new.profiles.isEmpty { onProfiles?(new.profiles.map(\.id)) }
+        if new.status == .chromeNotRunning { updateMiniWindows([]) } // 창 ID 는 Chrome 이 켜져 있는 동안만 유효하다
         placeInitiallyIfNeeded()
         if presentPending {
             // 처음 띄울 때는 자리를 먼저 잡고 보여 준다. 저장된 위치에 한 번 떴다가 옮겨지는 깜빡임을 막는다.
@@ -247,6 +263,7 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         case .failed(let code): built.append(.notice(kind: .info, text: "Chrome에서 탭을 읽지 못했습니다. (오류 \(code))"))
         }
         if !snapshot.accessibilityTrusted { built.append(.notice(kind: .accessibility, text: "프로필을 구분하려면 손쉬운 사용 권한이 필요합니다. 눌러서 설정을 엽니다.")) }
+        if let transientNotice { built.append(.notice(kind: .info, text: transientNotice)) }
         if alignmentEnabled, engine.detachedCount > 0 { built.append(.notice(kind: .realign, text: "직접 옮긴 창 \(engine.detachedCount)개는 그대로 둡니다. 눌러서 다시 정렬합니다.")) }
         built += PanelRows.build(windows: snapshot.windows, profileIDByWindow: snapshot.profileIDByWindow, profiles: styledProfiles(), collapsed: collapsed, hidden: hiddenProfiles, incognito: snapshot.incognito)
         updateCurrentProfile()
@@ -285,24 +302,34 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     // MARK: - 창 정렬
 
+    /// 패널 옆의 정렬 영역 전체(작은 창 자리를 빼기 전).
+    private func alignmentArea() -> (screen: NSScreen, area: WindowFrame, panelOnLeft: Bool, primaryHeight: CGFloat)? {
+        guard let screen = panelScreen(), let primary = NSScreen.screens.first else { return nil }
+        let visible = screen.visibleFrame
+        let onLeft = panel.frame.midX < visible.midX
+        let area = onLeft ? NSRect(x: panel.frame.maxX, y: visible.minY, width: visible.maxX - panel.frame.maxX, height: visible.height) : NSRect(x: visible.minX, y: visible.minY, width: panel.frame.minX - visible.minX, height: visible.height)
+        guard area.width >= Self.minimumAlignedWidth else { return nil }
+        return (screen, ScreenGeometry.chromeFrame(fromAppKit: area, primaryHeight: primary.frame.height), onLeft, primary.frame.height)
+    }
+
+    private func alignmentContext(mouseDown: Bool) -> AlignmentEngine.Context? {
+        guard let (screen, area, onLeft, height) = alignmentArea() else { return nil }
+        let minis = reservesMiniSpace ? snapshot.windows.filter { miniWindows.contains($0.id) && !$0.minimized }.map(\.frame) : []
+        return AlignmentEngine.Context(
+            target: MiniLayout.mainArea(area: area, minis: minis, panelOnLeft: onLeft, minimumWidth: Int(Self.minimumAlignedWidth)), panelScreen: ScreenGeometry.chromeFrame(fromAppKit: screen.frame, primaryHeight: height),
+            screens: NSScreen.screens.map { ScreenGeometry.chromeFrame(fromAppKit: $0.frame, primaryHeight: height) }, pullBack: pullBack, mouseDown: mouseDown)
+    }
+
     private func alignWindows() {
-        guard alignmentEnabled, snapshot.status == .ok, panel.isVisible, snapshot.frameSerial >= lastFrameSerial else { return } // 내가 요청한 이동이 아직 반영되지 않은 스냅샷으로는 판단하지 않는다
+        guard alignmentEnabled, !makingMini, snapshot.status == .ok, panel.isVisible, snapshot.frameSerial >= lastFrameSerial else { return } // 내가 요청한 이동이 아직 반영되지 않은 스냅샷으로는 판단하지 않는다
         let mouseDown = NSEvent.pressedMouseButtons != 0
         if !mouseDown {
             followChromeScreenIfNeeded()
             dock()
         }
-        guard let screen = panelScreen(), let primary = NSScreen.screens.first else { return }
-        let visible = screen.visibleFrame
-        let onLeft = panel.frame.midX < visible.midX
-        let area = onLeft ? NSRect(x: panel.frame.maxX, y: visible.minY, width: visible.maxX - panel.frame.maxX, height: visible.height) : NSRect(x: visible.minX, y: visible.minY, width: panel.frame.minX - visible.minX, height: visible.height)
-        guard area.width >= Self.minimumAlignedWidth else { return }
-        let height = primary.frame.height
-        let context = AlignmentEngine.Context(
-            target: ScreenGeometry.chromeFrame(fromAppKit: area, primaryHeight: height), panelScreen: ScreenGeometry.chromeFrame(fromAppKit: screen.frame, primaryHeight: height),
-            screens: NSScreen.screens.map { ScreenGeometry.chromeFrame(fromAppKit: $0.frame, primaryHeight: height) }, pullBack: pullBack, mouseDown: mouseDown)
+        guard let context = alignmentContext(mouseDown: mouseDown) else { return }
         lastContext = context
-        let commands = engine.plan(windows: snapshot.windows, context: context)
+        let commands = engine.plan(windows: snapshot.windows.filter { !miniWindows.contains($0.id) }, context: context)
         if !commands.isEmpty {
             Trace.log("align \(commands.count) windows → \(context.target)")
             lastFrameSerial = source.setFrames(commands)
@@ -554,6 +581,12 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         guard rows.indices.contains(index) else { return }
         switch rows[index] {
         case .tab(let windowID, let tabID, _, _, _, _):
+            let isMini = miniWindows.contains(windowID)
+            let mini = NSMenuItem(title: isMini ? "원래 크기로" : "작은 창으로 분리", action: isMini ? #selector(contextRestoreMini(_:)) : #selector(contextMakeMini(_:)), keyEquivalent: "")
+            mini.target = self
+            mini.representedObject = [windowID, tabID]
+            menu.addItem(mini)
+            menu.addItem(.separator())
             let item = NSMenuItem(title: "탭 닫기", action: #selector(contextCloseTab(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = [windowID, tabID]
@@ -583,6 +616,51 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
             menu.addItem(item)
         default:
             break
+        }
+    }
+
+    // MARK: - 작은 창
+
+    @objc private func contextMakeMini(_ sender: NSMenuItem) {
+        guard let ids = sender.representedObject as? [String], ids.count == 2, !makingMini, let (_, area, onLeft, _) = alignmentArea() else { return }
+        let existing = snapshot.windows.filter { miniWindows.contains($0.id) && !$0.minimized }.map(\.frame)
+        makingMini = true
+        source.makeMiniWindow(tabID: ids[1], windowID: ids[0], place: MiniPlacement(frame: MiniLayout.placement(area: area, existing: existing, panelOnLeft: onLeft), area: area, panelOnLeft: onLeft)) { [weak self] windowID in
+            guard let self else { return }
+            self.makingMini = false
+            if let windowID { self.updateMiniWindows(self.miniWindows.union([windowID])) } else { self.showTransientNotice("작은 창으로 분리하지 못했습니다. 탭은 원래 창에 그대로 있습니다.") }
+        }
+    }
+
+    /// 창은 분리된 채로 두고 크기와 자리만 큰 창들과 같게 돌린다.
+    @objc private func contextRestoreMini(_ sender: NSMenuItem) {
+        guard let windowID = (sender.representedObject as? [String])?.first else { return }
+        updateMiniWindows(miniWindows.subtracting([windowID]))
+        guard let context = alignmentContext(mouseDown: false) else { return }
+        lastFrameSerial = source.setFrames([windowID: context.target])
+    }
+
+    /// 창 ID 는 Chrome 이 켜져 있는 동안만 유효하므로 프로세스 번호와 함께 저장한다.
+    private func updateMiniWindows(_ ids: Set<String>) {
+        guard ids != miniWindows else { return }
+        miniWindows = ids
+        UserDefaults.standard.set(ids.sorted(), forKey: Self.miniWindowsKey)
+        UserDefaults.standard.set(Self.chromePID, forKey: Self.miniWindowsPIDKey)
+    }
+
+    private static var chromePID: Int { NSRunningApplication.runningApplications(withBundleIdentifier: ChromeEvents.bundleIdentifier).first.map { Int($0.processIdentifier) } ?? 0 }
+
+    private static func savedMiniWindows() -> Set<String> {
+        guard chromePID != 0, UserDefaults.standard.integer(forKey: miniWindowsPIDKey) == chromePID else { return [] }
+        return Set(UserDefaults.standard.stringArray(forKey: miniWindowsKey) ?? [])
+    }
+
+    private func showTransientNotice(_ text: String) {
+        transientNotice = text
+        rebuildRows()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.transientNotice = nil
+            self?.rebuildRows()
         }
     }
 

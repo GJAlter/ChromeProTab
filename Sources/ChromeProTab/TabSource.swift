@@ -26,6 +26,7 @@ protocol TabSource: AnyObject {
     func raiseWindow(_ id: String)
     func closeTab(tabID: String, windowID: String)
     func moveTab(url: URL, tabID: String, windowID: String, to profileID: String, keepOriginal: Bool, switchToExisting: Bool, completion: ((LinkOutcome) -> Void)?)
+    func makeMiniWindow(tabID: String, windowID: String, place: MiniPlacement, completion: @escaping (String?) -> Void)
     func snapNewWindows(context: AlignmentEngine.Context, known: Set<String>)
     func setHiddenProfiles(_ ids: Set<String>) // 숨긴 프로필의 창은 수집 직후 버린다
     /// 반환한 번호 이상의 frameSerial 을 가진 스냅샷부터 이 이동이 반영돼 있다.
@@ -261,6 +262,54 @@ final class AppleEventTabSource: TabSource {
         guard !names.isEmpty else { return }
         profiles = names.map { ChromeProfile(id: $0, name: $0, expectedDisplayNames: [$0]) }
         resolver.prune(keepingProfiles: Set(names)) // 이름이 바뀐 프로필의 창은 다시 맞춘다
+    }
+}
+
+// MARK: - 작은 창으로 분리
+
+struct MiniPlacement {
+    let frame: WindowFrame
+    let area: WindowFrame
+    let panelOnLeft: Bool
+}
+
+extension AppleEventTabSource {
+    /// 탭을 새 창으로 떼어 작게 놓고 그 창의 ID 를 넘긴다. 창에 탭이 하나뿐이면 그 창을 그대로 줄인다. 실패하면 nil 이고 탭은 원래 창에 남는다.
+    func makeMiniWindow(tabID: String, windowID: String, place: MiniPlacement, completion: @escaping (String?) -> Void) {
+        queue.async {
+            let target = self.detach(tabID: tabID, windowID: windowID)
+            if let target {
+                try? self.events.setFrame(place.frame, windowID: target)
+                if let actual = try? self.events.frame(windowID: target), actual != place.frame {
+                    try? self.events.setFrame(MiniLayout.anchored(actual: actual, requested: place.frame, area: place.area, panelOnLeft: place.panelOnLeft), windowID: target)
+                }
+            }
+            let snapshot = self.collect()
+            DispatchQueue.main.async {
+                completion(target)
+                self.onUpdate?(snapshot)
+            }
+        }
+    }
+
+    private func detach(tabID: String, windowID: String) -> String? {
+        guard let before = try? events.fetchWindows(), let window = before.first(where: { $0.id == windowID }) else { return nil }
+        if window.tabs.count == 1 {
+            bringForward(windowID: windowID)
+            return windowID
+        }
+        guard (try? events.activate(tabID: tabID, windowID: windowID)) != nil else { return nil }
+        bringForward(windowID: windowID)
+        guard ChromeTabMenu.pressMoveToNewWindow() else { return nil }
+        let known = Set(before.map(\.id))
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            guard let created = try? events.fetchWindows().first(where: { !known.contains($0.id) && $0.tabs.contains { $0.id == tabID } }) else { continue }
+            if let profile = resolver.profileIDByWindow[windowID] { resolver.seed([created.id: profile]) } // 같은 프로필의 창이다
+            return created.id
+        }
+        return nil
     }
 }
 

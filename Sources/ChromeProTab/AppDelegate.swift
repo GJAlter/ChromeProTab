@@ -99,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         align.target = self
         align.state = controller.alignmentEnabled ? .on : .off
         menu.addItem(align)
+        let reserve = NSMenuItem(title: "작은 창 자리 비워 두기", action: controller.alignmentEnabled ? #selector(toggleReserveMini) : nil, keyEquivalent: "")
+        reserve.target = self
+        reserve.state = controller.reservesMiniSpace ? .on : .off
+        menu.addItem(reserve)
         let pullBack = NSMenuItem(title: "직접 옮긴 창도 다시 끌어오기", action: controller.alignmentEnabled ? #selector(togglePullBack) : nil, keyEquivalent: "")
         pullBack.target = self
         pullBack.state = controller.pullBack ? .on : .off
@@ -147,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleAlignment() { controller.alignmentEnabled.toggle() }
+    @objc private func toggleReserveMini() { controller.reservesMiniSpace.toggle() }
     @objc private func togglePullBack() { controller.pullBack.toggle() }
     @objc private func realign() { controller.realignDetached() }
     @objc private func unhideProfile(_ sender: NSMenuItem) {

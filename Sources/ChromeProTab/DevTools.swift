@@ -133,6 +133,28 @@ enum DevTools {
         while !finished && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
     }
 
+    /// --mini-test: 맨 앞 창에 example.com 탭을 만들어 작은 창으로 떼어 내고, 같은 탭인지와 실제 크기를 확인한 뒤 닫는다. Chrome 이 앞으로 온다.
+    static func miniTest() {
+        let events = ChromeEvents()
+        guard let windows = try? events.fetchWindows(), let from = windows.filter({ !$0.minimized }).min(by: { $0.zIndex < $1.zIndex }),
+              let tabID = try? events.makeTab(url: "https://example.com/?chromeprotab-mini-test", windowID: from.id) else { return print("시험 탭을 만들지 못함") }
+        let place = MiniPlacement(frame: MiniLayout.placement(area: from.frame, existing: [], panelOnLeft: true), area: from.frame, panelOnLeft: true)
+        var finished = false
+        AppleEventTabSource().makeMiniWindow(tabID: tabID, windowID: from.id, place: place) { created in
+            let after = (try? events.fetchWindows()) ?? []
+            if let created, let window = after.first(where: { $0.id == created }) {
+                print("새 창으로 분리됨=\(created != from.id) 같은 탭=\(window.tabs.map(\.id) == [tabID]) 요청=\(place.frame) 실제=\(window.frame)")
+            } else {
+                print("분리 실패. 탭이 원래 창에 남음=\(after.first { $0.id == from.id }?.tabs.contains { $0.id == tabID } ?? false)")
+            }
+            if let owner = after.first(where: { $0.tabs.contains { $0.id == tabID } }) { try? events.closeTab(tabID: tabID, windowID: owner.id) }
+            if let original = from.activeTab { try? events.activate(tabID: original.id, windowID: from.id) }
+            finished = true
+        }
+        let deadline = Date().addingTimeInterval(15)
+        while !finished && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+    }
+
     /// --make-tab-test: 맨 뒤 창에 example.com 탭을 만들어 활성 탭이 되는지 보고 닫는다.
     static func makeTabTest() {
         let events = ChromeEvents()
