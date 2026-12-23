@@ -22,8 +22,8 @@ if arguments.contains("--move-test") {
     DevTools.moveTest(copy: arguments.contains("--copy"))
     exit(0)
 }
-if arguments.contains("--mini-test") {
-    DevTools.miniTest()
+if arguments.contains("--detach-test") {
+    DevTools.detachTest()
     exit(0)
 }
 if arguments.contains("--make-tab-test") {
