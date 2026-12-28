@@ -146,6 +146,10 @@ final class PanelController: NSObject, NSTableViewDataSource, NSTableViewDelegat
         tableView.delegate = self
         tableView.target = self
         tableView.action = #selector(rowClicked)
+        tableView.onMiddleClick = { [weak self] row in
+            guard let self, self.rows.indices.contains(row), case .tab(let windowID, let tabID, _, _, _, _) = self.rows[row] else { return }
+            self.source.closeTab(tabID: tabID, windowID: windowID)
+        }
         tableView.registerForDraggedTypes([.chromeProTabTab])
         tableView.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
         tableView.setDraggingSourceOperationMask([], forLocal: false) // 패널 밖으로는 끌어내지 않는다

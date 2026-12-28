@@ -3,6 +3,21 @@ import ChromeProTabCore
 
 final class ClickThroughTableView: NSTableView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var onMiddleClick: ((Int) -> Void)? // 휠 버튼을 누른 줄과 뗀 줄이 같을 때 부른다
+    private var middleDownRow = -1
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+        middleDownRow = row(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        defer { middleDownRow = -1 }
+        if row >= 0, row == middleDownRow { onMiddleClick?(row) }
+    }
 }
 
 /// 한쪽에서 다른 쪽으로 옅어지는 배경. 프로필 색을 눈에 띄지 않게 깔 때 쓴다.
